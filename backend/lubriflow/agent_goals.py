@@ -53,7 +53,9 @@ def interpret(body):
         return None
     if body.references:
         require(not refs, "Choose either typed or attached references.")
-        refs = [r.strip().upper() for r in body.references]
+        refs = [
+            r.strip().upper().translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")) for r in body.references
+        ]
     require(
         len(refs) <= 10 and len(refs) == len(set(refs)) and all(REFERENCE.fullmatch(r) for r in refs),
         "Use up to ten distinct document IDs.",
@@ -84,6 +86,16 @@ def interpret(body):
     key = next((k for k, p in PATTERNS.items() if re.fullmatch(p, value)), None)
     if key is None or (send and key not in {"submit", "award"}):
         return None
+    if refs:
+        prefix = {
+            "award": "RFQ",
+            "dispatch": "PO",
+            "chase": "PO",
+            "ack": "PO",
+            "rfqSend": "REQQUOTE",
+            "remind": "REQQUOTE",
+        }.get(key, "PR")
+        require(all(r.startswith(prefix + "-") for r in refs), "Check document type for this task.")
     if key == "award":
         require(len(refs) == 1, "Choose one quotation by its RFQ- number before awarding.")
     if key in {"forecast", "replenish"}:
@@ -109,7 +121,7 @@ def envelope(state, order):
     )
 
 
-def compile_goal(state, identity, intent):
+def compile_goal(state, identity, intent, *, summary=None):
     from .assist import proposals
 
     key, refs, send = intent
@@ -200,6 +212,14 @@ def compile_goal(state, identity, intent):
             {reference(d) for _, d in candidates} == set(refs),
             "Some references are missing or ineligible. Check status, supplier consent and document type.",
         )
+    if key in {"forecast", "replenish"} and summary is not None:
+        summary.update(
+            method="forecast" if key == "forecast" else "threshold",
+            eligible=len(candidates),
+            selected=min(len(candidates), 10),
+            remaining=max(0, len(candidates) - 10),
+        )
+        candidates = candidates[:10]
     require(len(candidates) <= 10, "More than ten eligible records. Select a smaller batch by document ID.")
     for action, data in candidates:
         result = add(action, data)
@@ -226,24 +246,48 @@ def compile_goal(state, identity, intent):
 
 
 def execute_goal(state, identity, plan, waiting):
+    from .domain import RuleError
+
+    progress = {}
+    try:
+        return _execute_goal(state, identity, plan, waiting, progress)
+    except RuleError as error:
+        error.task_number = progress.get("task")
+        raise
+
+
+def _execute_goal(state, identity, plan, waiting, progress):
     effects = []
     deferred = [s for s in plan.steps if s["action"] == "afterApproval"]
     if waiting:
         require(bool(deferred), "No approved send instruction.")
         pending = False
         for step in deferred:
+            progress["task"] = step.get("task", 1)
             order = get(state, "orders", step["data"]["source"])
+            require(
+                order["status"] != "Rejected" and not (order["status"] == "Draft" and order.get("rejection")),
+                "Approval rejected.",
+            )
+            vendor = get(state, "suppliers", order["supplier"])
+            require(qualified(vendor), "Qualification changed.")
+            require(
+                recipient(vendor, step["data"]["channel"]) == step["effects"][0]["recipient"],
+                "Contact changed.",
+            )
             require(order["status"] in {"Approved", "Pending approval"}, "Order status changed.")
             require(envelope(state, order) == step["effects"][0], "Supplier, terms or revision changed.")
             pending |= order["status"] == "Pending approval"
         if pending:
             return dict(status="Waiting for approval")
         for step in deferred:
+            progress["task"] = step.get("task", 1)
             _, rows = apply_step(state, "queueSupplierMessage", step["data"], identity)
             require(rows[0]["status"] == "Queued", "Message already processed.")
             effects.extend(rows)
     else:
         for step in plan.steps:
+            progress["task"] = step.get("task", 1)
             if step["action"] == "afterApproval":
                 require(
                     envelope(state, get(state, "orders", step["data"]["source"])) == step["effects"][0],
@@ -285,6 +329,7 @@ def execute_goal(state, identity, plan, waiting):
     if not waiting:
         tasks = {}
         for step in plan.steps:
+            progress["task"] = step.get("task", 1)
             n = step.get("task", 1)
             row = tasks.setdefault(n, dict(task=n, goal=step["goal"], records=[]))
             for record in step["effects"]:

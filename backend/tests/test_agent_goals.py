@@ -134,7 +134,9 @@ def test_contact_change(client):
         ),
     ).is_success
     wake(job)
-    assert client.get("/api/assist/orders").json()["jobs"][0]["status"] == "Review required"
+    result = client.get("/api/assist/orders").json()["jobs"][0]
+    assert result["status"] == "Review required"
+    assert result["recovery"]["code"] == "contact_changed"
     assert not client.get("/api/workspace").json()["state"]["communications"]
 
 

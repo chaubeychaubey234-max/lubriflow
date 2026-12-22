@@ -11,10 +11,22 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`.env.example`](../.env.example)
 - [`.github/workflows/verify.yml`](../.github/workflows/verify.yml)
 - [`.gitignore`](../.gitignore)
+- [`AGENT_CATALOG.md`](../AGENT_CATALOG.md)
+- [`AGENT_EVALUATION.md`](../AGENT_EVALUATION.md)
+- [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md)
+- [`BUSINESS_WORKFLOWS.md`](../BUSINESS_WORKFLOWS.md)
 - [`CONTRIBUTING.md`](../CONTRIBUTING.md)
+- [`DATABASE_MIGRATIONS.md`](../DATABASE_MIGRATIONS.md)
+- [`IMPLEMENTATION_STATUS.md`](../IMPLEMENTATION_STATUS.md)
+- [`KNOWN_LIMITATIONS.md`](../KNOWN_LIMITATIONS.md)
+- [`PERFORMANCE_REPORT.md`](../PERFORMANCE_REPORT.md)
+- [`PRODUCTION_READINESS.md`](../PRODUCTION_READINESS.md)
 - [`README.md`](../README.md)
 - [`RELEASE_BACKLOG.md`](../RELEASE_BACKLOG.md)
+- [`RELEASE_NOTES.md`](../RELEASE_NOTES.md)
+- [`ROLE_PERMISSION_MATRIX.md`](../ROLE_PERMISSION_MATRIX.md)
 - [`SECURITY.md`](../SECURITY.md)
+- [`TEST_RESULTS.md`](../TEST_RESULTS.md)
 - [`alembic.ini`](../alembic.ini)
 - [`compose.yaml`](../compose.yaml)
 - [`deploy/Caddyfile`](../deploy/Caddyfile)
@@ -27,6 +39,10 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`handbook/ARCHITECTURE.md`](../handbook/ARCHITECTURE.md)
 - [`handbook/REVIEW.md`](../handbook/REVIEW.md)
 - [`handbook/VERIFICATION.md`](../handbook/VERIFICATION.md)
+- [`handbook/evidence/after-ar.png`](../handbook/evidence/after-ar.png)
+- [`handbook/evidence/after-en.png`](../handbook/evidence/after-en.png)
+- [`handbook/evidence/before-ar.png`](../handbook/evidence/before-ar.png)
+- [`handbook/evidence/before-en.png`](../handbook/evidence/before-en.png)
 
 ## Application services
 
@@ -50,6 +66,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/lubriflow/company_access.py`](../backend/lubriflow/company_access.py)
 - [`backend/lubriflow/company_defaults.py`](../backend/lubriflow/company_defaults.py)
 - [`backend/lubriflow/config.py`](../backend/lubriflow/config.py)
+- [`backend/lubriflow/control.py`](../backend/lubriflow/control.py)
 - [`backend/lubriflow/currency_precision.py`](../backend/lubriflow/currency_precision.py)
 - [`backend/lubriflow/db.py`](../backend/lubriflow/db.py)
 - [`backend/lubriflow/disaster_recovery.py`](../backend/lubriflow/disaster_recovery.py)
@@ -59,6 +76,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/lubriflow/foreign_banking.py`](../backend/lubriflow/foreign_banking.py)
 - [`backend/lubriflow/history.py`](../backend/lubriflow/history.py)
 - [`backend/lubriflow/inventory.py`](../backend/lubriflow/inventory.py)
+- [`backend/lubriflow/job_history.py`](../backend/lubriflow/job_history.py)
 - [`backend/lubriflow/manufacturing.py`](../backend/lubriflow/manufacturing.py)
 - [`backend/lubriflow/material_planning.py`](../backend/lubriflow/material_planning.py)
 - [`backend/lubriflow/message_delivery.py`](../backend/lubriflow/message_delivery.py)
@@ -102,6 +120,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/migrations/versions/0016_settings_request_schema.py`](../backend/migrations/versions/0016_settings_request_schema.py)
 - [`backend/migrations/versions/0017_assist_plans.py`](../backend/migrations/versions/0017_assist_plans.py)
 - [`backend/migrations/versions/0018_quote_inbox.py`](../backend/migrations/versions/0018_quote_inbox.py)
+- [`backend/migrations/versions/0019_review_events.py`](../backend/migrations/versions/0019_review_events.py)
 
 ## Web application
 
@@ -109,6 +128,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`frontend/Dockerfile`](../frontend/Dockerfile)
 - [`frontend/app/accounting-workbench.tsx`](../frontend/app/accounting-workbench.tsx)
 - [`frontend/app/agent-examples.ts`](../frontend/app/agent-examples.ts)
+- [`frontend/app/agent-review.tsx`](../frontend/app/agent-review.tsx)
 - [`frontend/app/arabic.ts`](../frontend/app/arabic.ts)
 - [`frontend/app/assist-panel.tsx`](../frontend/app/assist-panel.tsx)
 - [`frontend/app/bank-split.tsx`](../frontend/app/bank-split.tsx)
@@ -119,6 +139,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`frontend/app/material-planner.tsx`](../frontend/app/material-planner.tsx)
 - [`frontend/app/navigation.d.mts`](../frontend/app/navigation.d.mts)
 - [`frontend/app/navigation.mjs`](../frontend/app/navigation.mjs)
+- [`frontend/app/operations-centre.tsx`](../frontend/app/operations-centre.tsx)
 - [`frontend/app/overview.tsx`](../frontend/app/overview.tsx)
 - [`frontend/app/page.tsx`](../frontend/app/page.tsx)
 - [`frontend/app/procurement-dashboard.tsx`](../frontend/app/procurement-dashboard.tsx)
@@ -170,6 +191,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/tests/test_document_currency_precision.py`](../backend/tests/test_document_currency_precision.py)
 - [`backend/tests/test_domain.py`](../backend/tests/test_domain.py)
 - [`backend/tests/test_history.py`](../backend/tests/test_history.py)
+- [`backend/tests/test_instruction_matrix.py`](../backend/tests/test_instruction_matrix.py)
 - [`backend/tests/test_inventory_issue_method.py`](../backend/tests/test_inventory_issue_method.py)
 - [`backend/tests/test_invoice_import.py`](../backend/tests/test_invoice_import.py)
 - [`backend/tests/test_mandatory_mfa.py`](../backend/tests/test_mandatory_mfa.py)
@@ -189,6 +211,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/tests/test_production_wip_allocations.py`](../backend/tests/test_production_wip_allocations.py)
 - [`backend/tests/test_readiness.py`](../backend/tests/test_readiness.py)
 - [`backend/tests/test_report_integrity.py`](../backend/tests/test_report_integrity.py)
+- [`backend/tests/test_review_regressions.py`](../backend/tests/test_review_regressions.py)
 - [`backend/tests/test_sample_procurement.py`](../backend/tests/test_sample_procurement.py)
 - [`backend/tests/test_security_extra.py`](../backend/tests/test_security_extra.py)
 - [`backend/tests/test_sensitive_settings.py`](../backend/tests/test_sensitive_settings.py)
@@ -204,6 +227,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 
 - [`frontend/tests/navigation.test.mjs`](../frontend/tests/navigation.test.mjs)
 - [`frontend/tests/purchase.cjs`](../frontend/tests/purchase.cjs)
+- [`frontend/tests/roles.cjs`](../frontend/tests/roles.cjs)
 - [`frontend/tests/voucher.test.mjs`](../frontend/tests/voucher.test.mjs)
 
 ## Maintenance and development tools
@@ -221,6 +245,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`scripts/preview_company.py`](../scripts/preview_company.py)
 - [`scripts/public_acceptance.py`](../scripts/public_acceptance.py)
 - [`scripts/public_demo.py`](../scripts/public_demo.py)
+- [`scripts/review_browser.py`](../scripts/review_browser.py)
 - [`scripts/source_index.py`](../scripts/source_index.py)
 - [`scripts/validate_sample_pack.py`](../scripts/validate_sample_pack.py)
 

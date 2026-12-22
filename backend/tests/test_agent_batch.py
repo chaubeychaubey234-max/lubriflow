@@ -1,3 +1,4 @@
+import pytest
 from lubriflow.assist import order_once
 from lubriflow.db import Session
 from lubriflow.domain import today
@@ -79,7 +80,8 @@ def test_competition(client):
     assert len(state["orders"]) == 1
 
 
-def test_mail(client, monkeypatch):
+@pytest.mark.parametrize("backfill", [False, True])
+def test_mail(client, monkeypatch, backfill):
     from lubriflow import message_delivery as worker
     from lubriflow.models import QuoteInbox, User, now
     from lubriflow.repository import tenant_lock
@@ -158,9 +160,12 @@ Freight: 20
 
         def uid(self, operation, *args):
             if operation == "search":
+                if backfill and getattr(self, "monitoring", False):
+                    return ("OK", [b"1 2 3 4 5 6 7 8 9 10 11 12"])
                 return ("OK", [b"42 43" if getattr(self, "monitoring", False) else b"42"])
             assert "PEEK" in args[1]
-            return ("OK", [(b"", raw.encode())])
+            content = f"X-Synthetic: {args[0]}\n" + raw if backfill else raw
+            return ("OK", [(b"", content.encode())])
 
     monkeypatch.setattr(agent_mail.imaplib, "IMAP4_SSL", Inbox)
     mailbox = client.post("/api/assist/quotes/inbox", json={})
@@ -177,6 +182,23 @@ Freight: 20
         agent_mail.monitor_once()
         return client.get("/api/assist/orders").json()["monitor"]
 
+    if backfill:
+        first = poll()
+        assert len(first["pending"]) == 10 and first["backlog"] == 2
+        second = poll()
+        assert len(second["pending"]) == 12 and second["backlog"] == 0
+        assert second["pending"][:2] == first["pending"][:2]
+        for offer, action in zip(first["pending"][:2], ["archive", "reject"], strict=True):
+            endpoint = "/api/assist/quotes/monitor/" + offer["digest"]
+            draft = client.post(endpoint, json={}).json()
+            assert client.post(
+                endpoint + "/decision", json=dict(action=action, reason="Synthetic review")
+            ).is_success
+            assert client.post(endpoint, json={}).status_code == 400
+            assert delegate(client, draft)["status"] == "Review required"
+        assert len(poll()["pending"]) == 10
+        assert not client.get("/api/workspace").json()["state"]["quotes"]
+        return
     [offer] = poll()["pending"]
     assert offer["rfq"] == rfq["id"]
     assert poll()["pending"] == [offer]

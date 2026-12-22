@@ -31,3 +31,6 @@ playwright-report/
 test-results/
 coverage/
 htmlcov/
+
+# Local environment may be a symlink
+.venv

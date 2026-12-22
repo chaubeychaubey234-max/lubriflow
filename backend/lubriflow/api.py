@@ -27,6 +27,7 @@ from .sso import router as sso_router
 from .companies import router as companies_router
 from .uae_tax_api import router as uae_tax_router
 from .uae_compliance_api import router as uae_compliance_router
+from .control import router as control_router
 from .assist import router as assist_router
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -75,6 +76,7 @@ app.include_router(companies_router)
 app.include_router(uae_tax_router)
 app.include_router(uae_compliance_router)
 app.include_router(assist_router)
+app.include_router(control_router)
 
 
 @app.middleware("http")

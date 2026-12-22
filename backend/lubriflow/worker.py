@@ -29,7 +29,7 @@ def schedule():
         ).all()
         for tenant in tenants:
             tenant.next_run = now() + timedelta(minutes=5)
-            if tenant.settings.get("mode") == "automatic" and not tenant.settings.get(
+            if "routines" not in tenant.settings.get("pausedWorkflows",[]) and tenant.settings.get("mode") == "automatic" and not tenant.settings.get(
                 "automationPaused", False
             ):
                 active = db.scalar(

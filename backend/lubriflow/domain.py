@@ -403,9 +403,9 @@ def invoice_status(s, invoice):
     )
 
 
-def suggest(s, supplier, item, entry_date=None):
+def suggest(s, supplier, item, entry_date=None, *, known_item=None):
     entry_date = entry_date or today()
-    it = get(s, "items", item)
+    it = known_item or get(s, "items", item)
     agreements = [
         p
         for p in s["prices"]
@@ -1547,22 +1547,19 @@ def automation_plan(s):
         commands.extend(('forecastRequisition', {'item': r['item']})
             for r in procurement_insights(s)['forecastPurchaseRecommendations'] if not r['blockedReason'])
     elif s["settings"]["autoReorder"]:
+        covered = {line["item"] for rows in ("requisitions", "orders") for record in s[rows]
+                   if record["status"] not in {"Rejected", "Converted", "Cancelled", "Closed", "Received"}
+                   for line in record["lines"]}
+        suppliers = {row["id"]: row for row in s["suppliers"]}
         for item in s["items"]:
-            pending = any(
-                any(l["item"] == item["id"] for l in r["lines"])
-                for r in s["requisitions"] + s["orders"]
-                if r["status"] not in {"Rejected", "Converted", "Cancelled", "Closed", "Received"}
-            )
-            if (
-                item["stock"] < item["reorder"]
-                and not pending
-                and qualified(get(s, "suppliers", item["supplier"]))
-            ):
+            vendor = suppliers.get(item.get("supplier"))
+            if (item.get("active", True) and item["stock"] < item["reorder"]
+                    and item["id"] not in covered and vendor and vendor.get("active", True) and qualified(vendor)):
                 qty = (
                     ceil(max(item["target"] - item["stock"], item["minOrder"]) / item["packSize"])
                     * item["packSize"]
                 )
-                rate = suggest(s, item["supplier"], item["id"])
+                rate = suggest(s, item["supplier"], item["id"], known_item=item)
                 commands.append(
                     (
                         "requisition",

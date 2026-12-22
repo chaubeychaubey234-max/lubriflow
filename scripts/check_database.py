@@ -49,7 +49,42 @@ def main():
             run("createdb", "lubriflow_test")
             # Keep dotenv discovery outside the developer checkout.
             (Path(directory) / "backend").symlink_to(ROOT / "backend", target_is_directory=True)
+            if "--upgrade-check" in sys.argv:
+                import psycopg
+
+                run("createdb", "existing_test")
+                old_env = dict(
+                    env, DATABASE_URL=env["DATABASE_URL"].replace("lubriflow_test", "existing_test")
+                )
+
+                def upgrade(version):
+                    subprocess.run(
+                        [sys.executable, "-m", "alembic", "-c", ROOT / "alembic.ini", "upgrade", version],
+                        cwd=directory,
+                        env=old_env,
+                        check=True,
+                    )
+
+                upgrade("0018")
+                url = old_env["DATABASE_URL"].replace("+psycopg", "")
+                with psycopg.connect(url) as connection:
+                    connection.execute("""INSERT INTO tenants(id,name,revision,settings,series,next_run)
+                    VALUES ('upgrade-test','Sample',17,'{"language":"ar"}','{}',now())""")
+                upgrade("head")
+                with psycopg.connect(url) as connection:
+                    row = connection.execute(
+                        "SELECT revision,settings FROM tenants WHERE id='upgrade-test'"
+                    ).fetchone()
+                    if row != (17, {"language": "ar"}):
+                        raise RuntimeError("Existing tenant changed during migration")
+                    connection.execute("SELECT id FROM review_events LIMIT 1")
+                print("PASS existing tenant preserved across upgrade", flush=True)
             run(sys.executable, "-m", "alembic", "-c", ROOT / "alembic.ini", "upgrade", "head")
+            if "--browser" in sys.argv:
+                from review_browser import browser
+
+                browser(directory, env)
+                return
             run(sys.executable, "-m", "pytest", ROOT / "backend/tests", "-q", "--tb=short", "-ra")
         finally:
             run("pg_ctl", "-D", data, "-m", "fast", "stop")

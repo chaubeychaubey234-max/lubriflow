@@ -20,7 +20,7 @@ SECTIONS = {
         "deploy/*.yaml",
         "deploy/Caddyfile",
     ],
-    "Developer handbook": ["handbook/*.md"],
+    "Developer handbook": ["handbook/*.md", "handbook/evidence/*.png"],
     "Application services": ["backend/Dockerfile", "backend/lubriflow/*.py"],
     "Database schema": [
         "backend/migrations/*.py",

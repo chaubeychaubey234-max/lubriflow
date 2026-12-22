@@ -967,3 +967,33 @@
 .lf-agent p {margin:0}
 .lf-agent p[role=alert] {color:#8e3b19}
 .lf-agent details p {border-top:1px solid var(--line);padding-block:9px}
+
+/* Wrap actions at desktop zoom levels before they push the ledger off screen. */
+.shell .toolbar {
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: 10px;
+}
+.shell .toolbar > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.shell .toolbar button { white-space: normal; height: auto; }
+.shell .toolbar :focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+.lf-review { margin-block: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 12px; overflow-wrap:anywhere; min-width:0; }
+.lf-review summary { cursor: pointer; font-weight: 650; }
+.lf-review button { max-width:100%; white-space:normal; margin:4px; }
+.lf-review .lf-stock-row { display:flex; flex-direction:row; align-items:center; gap:8px; padding-block:6px; }
+.lf-review input[type=checkbox] { width:18px; height:18px; flex-shrink:0; }
+.lf-filter-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr)); gap:8px; }
+.lf-filter-grid > label, .lf-filter-grid input {min-width:0; max-width:100%;}
+.lf-queue-line { border-block-end: 1px solid var(--line); padding: 8px 0; }
+
+@media (max-width: 720px) {
+  .list-row {
+    flex-wrap: wrap;
+  }
+  .list-row > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}

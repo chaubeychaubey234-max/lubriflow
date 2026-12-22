@@ -1,0 +1,20 @@
+# Delivery tracker
+
+Base f88cfe5 on local branch codex/erp-audit. Synthetic review only. The original 11 issues have targeted code changes. End-to-end sign-off remains open. The wider twelve-phase request is incomplete.
+
+| Phase | Delivered and evidence | Next work |
+|---|---|---|
+| 1 | [Eleven findings](AUDIT_FINDINGS.md), plus mobile settings fix | Verify all mixed-result links and shortcuts in staged workflows, native zoom and large queues |
+| 2 | Job history, retry, lifecycle, denial reasons, channel pauses, operations metrics | Worker heartbeat, workflow policies, replay, assignment and supervision across owners |
+| 3 | [Fourteen areas mapped](AGENT_CATALOG.md), existing purchasing automation improved and role-specific notices added | Complete specialist execution and cross-module orchestration |
+| 4 | Bilingual compound handling, strict model scope and approval guards | Scoped follow-up memory, broader constraints and comparison explanations |
+| 5 | Role groups, module search, mobile wrapping and bilingual books controls | Complete translation, assistive technology and human task timing |
+| 6 | Filtered queue, persistent read status and document links | Notification preferences, reassignment, recurring alerts and resolution audit |
+| 7 | Stale selection and mail guards, worker recovery, independent finance checks | Broader finance, valuation, access and concurrency invariants |
+| 8 | Actual daily job outcomes, distinct records, elapsed time and finance export verification | Expanded management reports and reconciled analytics |
+| 9 | [Planner timing](PERFORMANCE_REPORT.md), queue pagination and selective job retrieval | Peak load, restore and failover |
+| 10 | [706 backend tests, six JS tests, eight roles, 234 links, 12 workflows](TEST_RESULTS.md) and [two migration paths](DATABASE_MIGRATIONS.md) | Other browsers, devices and full transactional coverage |
+| 11 | [352 deterministic instructions](AGENT_EVALUATION.md) plus bilingual example and unsafe rewrite checks | Independent model and commercial-document assessment |
+| 12 | [Release notes](RELEASE_NOTES.md), [limits](KNOWN_LIMITATIONS.md) and [release gates](PRODUCTION_READINESS.md) | Independent review and staged sign-off |
+
+Start with [business workflows](BUSINESS_WORKFLOWS.md) and [the permission matrix](ROLE_PERMISSION_MATRIX.md). No production release is recommended.

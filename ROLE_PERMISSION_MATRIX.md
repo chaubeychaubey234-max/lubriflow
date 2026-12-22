@@ -1,0 +1,16 @@
+# Permissions and operational review
+
+The domain command allowlist, company membership, API role checks, document state and configured separation rules all apply. Navigation is for discovery. A visible link cannot grant permission.
+
+| Synthetic role | First work group | Approval boundary |
+|---|---|---|
+| Admin | Overview, automation, audit, settings | Can pause a channel with a reason. Privileged authentication policy still applies. |
+| Buyer | Requests, RFQs, quotes, orders, messages | Can delegate purchasing, cannot approve as an approver. |
+| Approver | Orders and requests | Can decide within the applicable route. Cannot record a supplier payment. |
+| Finance | Books, invoices, payments and bank | Financial actions require separate validation. No delegated buyer authority. |
+| Stores | Inbound orders, receipts and stock | Can record physical movements. Cannot approve a PO. |
+| Quality | Inspection queue | Inspection decisions do not grant posting rights. |
+| Sales | Quotes, orders, delivery and receivables | Sales operations alone grant no purchasing delegation. |
+| Requester | Own request notices | Creates requisitions. Cannot approve them as requester. |
+
+Review the full action sets in backend/lubriflow/domain.py and accounting.py, then endpoint guards in auth.py, assist.py and control.py. Production, supplier, viewer and system identities are outside this eight-role walkthrough. Granular department and project policy testing remains open.

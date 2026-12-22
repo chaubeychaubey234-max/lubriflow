@@ -23,6 +23,8 @@ ID = r"PR-\d{6,}"
 
 def clauses(sentence):
     value = unicodedata.normalize("NFKC", sentence).strip().lower().strip(" .!?؟")
+    value = value.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"))
+    value = re.sub(r"اعتمد\s+عرض\s+السعر\s+وأرسل\s+للموافقة", "اعتمد عرض السعر~أرسل للموافقة", value)
     value = re.sub(
         r"^(?:would you(?: mind)? |could you |can you |please |i need you to |من فضلك )+", "", value
     )
@@ -58,6 +60,8 @@ def clauses(sentence):
 
 def normalize(part):
     part = " ".join(part.split())
+    part = re.sub(r"^make draft orders\b", "draft pos", part)
+    part = re.sub(r"^nudge suppliers on delayed deliveries$", "chase overdue deliveries", part)
     part = re.sub(r"^(?:please |also |kindly )+", "", part)
     part = re.sub(
         r"^(?:we need|i need|can we get|procure|purchase|get me|please get|put in a request for|raise a purchase request for|order me) (?=\d)",
@@ -144,6 +148,7 @@ def compile_batch(state, identity, body):
         len(parts) == 1 or not body.references, "For several tasks, place document IDs next to each task."
     )
     steps, summaries, seen = [], [], set()
+    stock = {}
     for n, raw in enumerate(parts, 1):
         part = normalize(raw)
         previous = [s for s in steps if s["task"] == n - 1]
@@ -190,10 +195,10 @@ def compile_batch(state, identity, body):
                     if not intent:
                         return dict(id=None, steps=[], clarify=True, task=n, phrase=raw)
                 if intent:
-                    group = compile_goal(state, identity, intent)
+                    group = compile_goal(state, identity, intent, summary=stock if len(parts) == 1 else None)
             if not group:
                 if len(parts) == 1:
-                    return dict(id=None, steps=[])
+                    return dict(id=None, steps=[], **stock)
                 raise RuleError("No eligible records. Remove this task or correct its scope.")
             for step in group:
                 if step["action"] == "requisition":
@@ -208,4 +213,6 @@ def compile_batch(state, identity, body):
             if len(parts) == 1:
                 raise
             raise RuleError(f"Task {n} — {exc} No actions saved.") from None
-    return dict(steps=steps, tasks=summaries, intent=summaries[0]["goal"] if len(parts) == 1 else "batch")
+    return dict(
+        steps=steps, tasks=summaries, **stock, intent=summaries[0]["goal"] if len(parts) == 1 else "batch"
+    )

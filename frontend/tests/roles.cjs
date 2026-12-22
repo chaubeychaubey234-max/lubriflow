@@ -1,0 +1,153 @@
+const { chromium } = require("playwright-core"),
+  fs = require("fs");
+(async () => {
+  const browser = await chromium.launch({ channel: "chrome" });
+  let admin;
+  const roles = new Set();
+  try {
+    for (const line of fs
+      .readFileSync(process.argv[2], "utf8")
+      .split("\n")
+      .filter((l) => l.includes("@example.invalid"))) {
+      const [role, email, password] = line.trim().split(/\s+/),
+        p = await browser.newPage();
+      p.setDefaultTimeout(6500);
+      roles.add(role);
+      const started = Date.now();
+      await p.goto("http://127.0.0.1:3317");
+      await p.locator("[name=email]").fill(email);
+      await p.locator("[name=password]").fill(password);
+      await p.getByRole("button", { name: "Sign in" }).click();
+      await p.locator(".sidebar nav button").first().waitFor();
+      await p.locator(".lf-navgroup button").first().click();
+      await p
+        .locator(".lf-navgroup button")
+        .first()
+        .evaluate((el) => {
+          if (el.getAttribute("aria-current") !== "page")
+            throw Error("Navigation failed");
+        });
+      console.log("FIRST_LINK_MS", role, Date.now() - started);
+      if (role === "buyer") {
+        let attempts = 0;
+        await p.route("**/api/assist/orders?*", (route) =>
+          ++attempts === 1 ? route.abort() : route.continue(),
+        );
+        const recovered = p.waitForResponse(
+          (r) => r.url().includes("/api/assist/orders?") && r.ok(),
+          { timeout: 12000 },
+        );
+        await p.locator(".lf-trigger").first().click();
+        await recovered;
+        if (attempts < 2) throw Error("Missing retry");
+        console.log("PASS polling retry");
+        await p.keyboard.press("Escape");
+      }
+      console.log(
+        "ROLE",
+        role,
+        await p.locator(".brand small").innerText(),
+        await p.locator("nav button").count(),
+      );
+      const links = p.locator(".lf-navgroup button");
+      const count = await links.count();
+      for (let i = 0; i < count; i++) {
+        const link = links.nth(i);
+        await p.setViewportSize({ width: 1366, height: 850 });
+        await link.click();
+        await p.waitForFunction(
+          (i) =>
+            document
+              .querySelectorAll(".lf-navgroup button")
+              [i]?.getAttribute("aria-current") === "page",
+          i,
+        );
+        for (const width of [1366, 390]) {
+          await p.setViewportSize({ width, height: 850 });
+          const excess = await p.evaluate(
+            () => document.documentElement.scrollWidth - innerWidth,
+          );
+          if (excess > 0)
+            throw Error(
+              "OVERFLOW " +
+                role +
+                " " +
+                i +
+                " " +
+                width +
+                " " +
+                (await p.evaluate(() =>
+                  JSON.stringify(
+                    Array.from(document.querySelectorAll("main *"))
+                      .filter(
+                        (el) =>
+                          el.getBoundingClientRect().right > innerWidth &&
+                          el.getBoundingClientRect().left < innerWidth,
+                      )
+                      .slice(0, 8)
+                      .map((el) => [
+                        el.tagName,
+                        el.className,
+                        el.parentElement.className,
+                        el.getBoundingClientRect().right,
+                      ]),
+                  ),
+                )),
+            );
+        }
+      }
+      console.log("NAVIGATED", role, count);
+      await p.setViewportSize({ width: 1366, height: 850 });
+      await links.first().click();
+      if (role === "admin" || role === "finance") {
+        if (role === "admin") admin = p;
+        await admin.locator(".locale-select select").selectOption("en");
+        await admin.locator("html[dir=ltr]").waitFor();
+        if (role === "finance") await p.reload();
+        await p
+          .locator("nav")
+          .getByRole("button", { name: "Financial books", exact: true })
+          .click();
+        await p.locator(".toolbar").first().waitFor();
+        for (const lang of ["en", "ar"]) {
+          if (lang === "ar") {
+            await admin.locator(".locale-select select").selectOption("ar");
+            await admin.locator("html[dir=rtl]").waitFor();
+            if (role === "finance") {
+              await p.reload();
+              await p
+                .locator("nav")
+                .getByRole("button", { name: "الحسابات", exact: true })
+                .click();
+            }
+          }
+          for (const width of [1366, 1280, 1093, 911, 683, 390]) {
+            await p.setViewportSize({ width, height: 850 });
+            await p.waitForTimeout(100);
+            const overflow = await p.evaluate(
+              () => document.documentElement.scrollWidth - innerWidth,
+            );
+            console.log("BOOKS", role, lang, width, overflow);
+            if (overflow > 0) throw Error("Books overflow");
+            const close = p.getByRole("button", {
+              name: lang === "ar" ? "إغلاق الفترة" : "Close period",
+              exact: true,
+            });
+            await close.focus();
+            await p.keyboard.press("Shift+Tab");
+            await p.keyboard.press("Tab");
+            if (!(await close.evaluate((el) => el === document.activeElement)))
+              throw Error("Keyboard access failed");
+          }
+        }
+      }
+      if (role !== "admin") await p.close();
+    }
+    if (roles.size !== 8) throw Error("Missing roles");
+  } finally {
+    await browser.close();
+  }
+})().catch((e) => {
+  console.error(e.message);
+  process.exitCode = 1;
+});

@@ -2,13 +2,13 @@
 
 import json
 import re
-from collections import Counter
 from urllib.parse import urlparse
 
 import httpx
 from fastapi import Depends, HTTPException
 
 from .agent_goals import REFERENCE, Goal, interpret
+from .agent_language import clauses, normalize
 from .auth import role, staff
 from .config import settings
 from .db import database
@@ -34,8 +34,12 @@ EXAMPLES = {
 def validate_suggestion(original, answer):
     tasks = answer.get("tasks") if isinstance(answer, dict) else None
     require(isinstance(tasks, list) and 1 <= len(tasks) <= 8, "Please clarify the tasks and document IDs.")
+    # Only canonicalize fully understood clauses. An unknown modifier can restrict
+    # scope, so neither a similar label nor matching document counts are sufficient.
+    parts = clauses(re.sub(r" and (?=nudge suppliers on delayed deliveries$)", ";", original, flags=re.I))
+    require(len(parts) == len(tasks), "Task count changed. Specify each task separately.")
     result = []
-    for task in tasks:
+    for source, task in zip(parts, tasks, strict=True):
         require(isinstance(task, dict) and set(task) == {"action", "ids"}, "Unknown task structure.")
         key, ids = task["action"], task["ids"]
         require(
@@ -49,19 +53,20 @@ def validate_suggestion(original, answer):
         sentence = EXAMPLES[key] + (" for " + ", ".join(ids) if ids else "")
         parsed = interpret(Goal(instruction=sentence))
         require(parsed and parsed[0] == key, "Clarify the requested action.")
+        expected = interpret(Goal(instruction=normalize(source)))
+        require(
+            expected is not None and expected == parsed,
+            "Action, scope or conditions changed. Specify the exact operation and document IDs.",
+        )
         result.append(sentence)
-    proposed = "\n".join(result)
-    require(
-        Counter(REFERENCE.findall(original.upper())) == Counter(REFERENCE.findall(proposed.upper())),
-        "Document references changed. Please specify the tasks manually.",
-    )
-    return proposed
+    return "\n".join(result)
 
 
 def routes(router):
     @router.post("/goals/interpret")
     def interpret_request(body: Goal, user=Depends(staff), db=Depends(database)):
         role(user, "admin", "buyer")
+        require(not body.references, "Enter references inline for each task before requesting a rewrite.")
         cfg = settings()
         require(
             cfg.agent_model_url and cfg.agent_model_name and user.tenant_id in cfg.agent_model_companies,

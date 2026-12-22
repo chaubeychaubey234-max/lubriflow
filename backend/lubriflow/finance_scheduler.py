@@ -31,7 +31,7 @@ def finance_once():
         try:
             with Session.begin() as db:
                 tenant = db.scalar(select(Tenant).where(Tenant.id == tid).with_for_update(skip_locked=True))
-                if not tenant or tenant.settings.get("automationPaused"):
+                if not tenant or tenant.settings.get("automationPaused") or "finance" in tenant.settings.get("pausedWorkflows",[]):
                     continue
                 s = load(db, tenant)
                 changed = False

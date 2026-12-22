@@ -1,4 +1,5 @@
 "use client";
+import OperationsCentre from "./operations-centre";
 import { arabicLabel } from "./arabic";
 import { voucher } from "./voucher.mjs";
 import AccountingWorkbench from "./accounting-workbench";
@@ -177,6 +178,16 @@ const arabicPageTitles: Record<string, string> = {
   receipts: "استلام البضائع", invoices: "فواتير الموردين", items: "المواد والمخزون", stockPositions: "مواقع المخزون",
   salesOrders: "طلبات المبيعات", salesInvoices: "فواتير المبيعات", books: "الحسابات", automation: "الأتمتة",
   procurementInsights: "تحليلات المشتريات", settings: "الإعدادات", documents: "المستندات",
+};
+const roleQueues: Record<string,[string,string,...string[]]>={
+ admin:["Administration","الإدارة","overview","automation","audit","settings"],
+ buyer:["Purchasing","المشتريات","overview","requisitions","rfqs","quotes","orders","communications"],
+ approver:["Approvals","الموافقات","overview","orders","requisitions"],
+ stores:["Receiving and stock","الاستلام والمخزون","overview","orders","receipts","stockPositions","stockCounts","returns"],
+ quality:["Quality checks","فحص الجودة","overview","receipts","returns","stockPositions"],
+ finance:["Finance","المالية","overview","invoices","books","payments","bankStatements","credits"],
+ requester:["Purchase requests","طلبات الشراء","overview","requisitions","drafts"],
+ sales:["Sales","المبيعات","overview","salesQuotes","salesOrders","deliveries","salesInvoices","customerPayments"],
 };
 const sections = [
  ["Workspace","مساحة العمل","overview","drafts","procurementInsights","automation"],
@@ -1337,7 +1348,7 @@ export default function Workspace() {
         <div className="brand">
           <span className="brand-mark">LF</span>
           <div>
-            LubriFlow<small>PURCHASING WORKSPACE</small>
+            LubriFlow<small>{roleQueues[actor.role]?.[language==="ar"?1:0]||actor.role}</small>
           </div>
         </div>
         <div className="company">
@@ -1354,8 +1365,8 @@ export default function Workspace() {
             sessionStorage.setItem('lubriflow-company', e.target.value);
             window.location.reload();
           }}>{companies.map(company => <option key={company.id} value={company.id}>{company.name} · {company.role}</option>)}</select></label>}
-          <input className="lf-filter" placeholder={language==="ar"?"البحث في القائمة":"Find a module…"} aria-label="Find a module" value={navSearch} onChange={e=>filterNav(e.target.value)}/>
-          {sections.map(([en,ar,...keys])=>{
+          <input className="lf-filter" placeholder={language==="ar"?"كل الوحدات":"Search all modules…"} aria-label="Find a module" value={navSearch} onChange={e=>filterNav(e.target.value)}/>
+          {[[ "My daily work","عملي اليومي",...(roleQueues[actor.role]?.slice(2)||[])],...sections.map(([en,ar,...keys])=>[en,ar,...keys.filter(k=>!roleQueues[actor.role]?.slice(2).includes(k))])].map(([en,ar,...keys])=>{
             const links=keys.filter(k=>pages[k]&&visiblePage(k,actor.role,state.settings.modules)&&
              (pages[k].title+" "+pageTitle(k,pages[k].title)).toLowerCase().includes(navSearch.trim().toLowerCase()));
             if(!links.length)return null;
@@ -1453,6 +1464,7 @@ export default function Workspace() {
               </button>
             </div>
           )}
+          {page==="overview" && <OperationsCentre key={actor.id+":"+selectedCompany} role={actor.role} ar={language==="ar"} api={api} revision={revision} refresh={refresh} detail={setDetail}/>}
           {page==="overview" && <Overview state={state} role={actor.role} ar={language==="ar"} assist={assist} go={navigate} create={open} can={key=>can(actor,key)} detail={setDetail}/>}
           {current.collection && (
             <section className="panel">
@@ -1502,7 +1514,7 @@ export default function Workspace() {
             <>
               <div className="toolbar">
                 <label>
-                  From
+                  {language==="ar"?"من":"From"}
                   <input
                     type="date"
                     value={period.start}
@@ -1512,7 +1524,7 @@ export default function Workspace() {
                   />
                 </label>
                 <label>
-                  To
+                  {language==="ar"?"إلى":"To"}
                   <input
                     type="date"
                     value={period.end}
@@ -1521,16 +1533,16 @@ export default function Workspace() {
                     }
                   />
                 </label>
-                <button onClick={() => open("account")}>New account</button>
+                <button onClick={() => open("account")}>{language==="ar"?"حساب جديد":"New account"}</button>
                 <button className="primary" onClick={() => open("journal")}>
-                  New journal
+                  {language==="ar"?"قيد جديد":"New journal"}
                 </button>
-                <button onClick={() => open("asset")}>Capitalise asset</button>
-                <button onClick={() => open("depreciate")}>Depreciation</button>
-                <button onClick={() => open("taxWorkpaper")}>Tax workpaper</button>
-                {state.settings.country === "AE" && ["admin", "finance"].includes(actor.role) && <button onClick={() => task(async () => setUaeVatRecon(await api(`/uae-vat/reconciliation?start=${encodeURIComponent(period.start)}&end=${encodeURIComponent(period.end)}`)))}>UAE VAT reconciliation</button>}
-                {state.settings.country === "AE" && ["admin", "finance"].includes(actor.role) && <button onClick={() => task(async () => setUaeCompliance({corporateTax: await api(`/uae-compliance/corporate-tax-foundation?start=${encodeURIComponent(period.start)}&end=${encodeURIComponent(period.end)}`), einvoice: await api('/uae-compliance/einvoice-readiness')}))}>UAE readiness checks</button>}
-                <button onClick={() => open("closePeriod")}>Close period</button>
+                <button onClick={() => open("asset")}>{language==="ar"?"رسملة أصل":"Capitalise asset"}</button>
+                <button onClick={() => open("depreciate")}>{language==="ar"?"الإهلاك":"Depreciation"}</button>
+                <button onClick={() => open("taxWorkpaper")}>{language==="ar"?"ورقة الضريبة":"Tax workpaper"}</button>
+                {state.settings.country === "AE" && ["admin", "finance"].includes(actor.role) && <button onClick={() => task(async () => setUaeVatRecon(await api(`/uae-vat/reconciliation?start=${encodeURIComponent(period.start)}&end=${encodeURIComponent(period.end)}`)))}>{language==="ar"?"تسوية ضريبة القيمة المضافة":"UAE VAT reconciliation"}</button>}
+                {state.settings.country === "AE" && ["admin", "finance"].includes(actor.role) && <button onClick={() => task(async () => setUaeCompliance({corporateTax: await api(`/uae-compliance/corporate-tax-foundation?start=${encodeURIComponent(period.start)}&end=${encodeURIComponent(period.end)}`), einvoice: await api('/uae-compliance/einvoice-readiness')}))}>{language==="ar"?"فحوص الجاهزية الإماراتية":"UAE readiness checks"}</button>}
+                <button onClick={() => open("closePeriod")}>{language==="ar"?"إغلاق الفترة":"Close period"}</button>
               </div>
               {finance && (
                 <>

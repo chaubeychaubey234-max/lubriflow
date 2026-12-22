@@ -2,10 +2,10 @@
 
 from collections import Counter
 from copy import deepcopy
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Literal, TypedDict
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -35,6 +35,7 @@ from .domain import (
     valid_date,
 )
 from .history import Movements, Settlements, groups, replay
+from .job_history import history, recovery
 from .messaging import fingerprint, policy, queue
 from .models import AssistPlan, CompanyMembership, User, now
 from .repository import load, save, tenant_lock
@@ -66,6 +67,7 @@ class Request(BaseModel):
         "forecast",
     ]
     quote: str | None = None
+    itemIds: list[str] | None = Field(default=None, min_length=1, max_length=25)
     selected: list[str] | None = Field(default=None, min_length=1, max_length=25)
     routine: (
         list[Literal["replenish", "forecast", "purchase", "rfqDraft", "match", "bank", "submit", "payments"]]
@@ -263,7 +265,10 @@ def proposals(state, task, identity, quote=None):
         if task == "bank":
             return bank_matches(state)
         return supplier_followups(state, identity)
-    sandbox = deepcopy(state)
+    # Manual stock instructions select a specific method without changing company policy.
+    sandbox = dict(state, settings=dict(state["settings"]))
+    if task == "replenish":
+        sandbox["settings"]["reorderMethod"] = "threshold"
     if task == "forecast":
         if not allowed(identity, "forecastRequisition"):
             raise HTTPException(403, "Forecast planning requires purchasing access.")
@@ -274,11 +279,67 @@ def proposals(state, task, identity, quote=None):
         mode="automatic", autoReorder=False, autoPO=False, autoMatch=False, autoApprove=False
     )
     sandbox["settings"][flag] = True
-    return [
+    result = [
         (action, data)
         for action, data in automation_plan(sandbox)
         if action in actions and allowed(identity, action)
     ]
+
+    if task == "replenish":
+        result.sort(key=stock_id)
+    return result
+
+
+def stock_id(pair):
+    action, data = pair
+    return data["item"] if action == "forecastRequisition" else data["lines"][0]["item"]
+
+
+@router.get("/stock")
+def stock_candidates(user=Depends(staff), db=Depends(database)):
+    role(user, "admin", "buyer")
+    tenant = tenant_lock(db, user.tenant_id, read_only=True)
+    state = load(db, tenant)
+    rows = []
+    offered = {stock_id(pair): pair[1]["lines"][0] for pair in proposals(state, "replenish", actor(user))}
+    covered = {}
+    for collection in ("orders", "requisitions"):
+        covered[collection] = {
+            line["item"]
+            for row in state[collection]
+            if row["status"] not in {"Rejected", "Converted", "Cancelled", "Closed", "Received"}
+            for line in row["lines"]
+        }
+    for item in sorted(state["items"], key=lambda row: row["id"]):
+        key = item["id"]
+        line = offered.get(key)
+        reason = (
+            "eligible"
+            if line
+            else "sufficient"
+            if item["stock"] >= item["reorder"]
+            else "orders"
+            if key in covered["orders"]
+            else "requisitions"
+            if key in covered["requisitions"]
+            else "blocked"
+        )
+        rows.append(
+            dict(
+                id=key,
+                reason=reason,
+                qty=line["qty"] if line else 0,
+                value=str(dec(line["price"]) * dec(line["qty"]) * (1 - dec(line.get("discount", 0)) / 100))
+                if line
+                else "0",
+            )
+        )
+    return dict(
+        rows=rows,
+        counts=Counter(row["reason"] for row in rows),
+        revision=tenant.revision,
+        scheduledMethod=state["settings"].get("reorderMethod", "threshold"),
+    )
 
 
 def perform_step(state, action, data, identity):
@@ -297,6 +358,24 @@ def prepare(body: Request, user=Depends(staff), db=Depends(database)):
     from .workflow_steps import effect_digest
 
     blocked = []
+    counts = {}
+
+    def batch(key, limit):
+        options = proposals(state, key, identity, body.quote)
+        total = len(options)
+        if body.itemIds:
+            require(key in {"forecast", "replenish"} and body.task == key, "Choose one stock method.")
+            wanted = set(body.itemIds)
+            options = [pair for pair in options if stock_id(pair) in wanted]
+            require(
+                len(options) == len(body.itemIds) == len(wanted),
+                "Stock eligibility changed. Refresh the selection.",
+            )
+        counts[key] = dict(
+            eligible=total, selected=min(limit, len(options)), remaining=total - min(limit, len(options))
+        )
+        return options[:limit]
+
     if body.routine is not None:
         require(body.task == "routine" and body.quote is None, "Choose a routine to combine tasks.")
         keys = set(body.routine)
@@ -305,9 +384,21 @@ def prepare(body: Request, user=Depends(staff), db=Depends(database)):
         require(not {"purchase", "rfqDraft"} <= keys, "Choose RFQs or draft orders for approved requests.")
         candidates = []
         for key in body.routine:
-            candidates.extend(proposals(state, key, identity)[:6])
+            candidates.extend(batch(key, 6))
     else:
-        candidates = proposals(state, body.task, identity, body.quote)[:25]
+        if body.task == "routine":
+            require(not body.itemIds and not body.quote, "Choose valid routine options.")
+            candidates = []
+            for key, permission in (
+                ("replenish", "requisition"),
+                ("purchase", "convert"),
+                ("match", "match"),
+                ("bank", "reconcileBank"),
+            ):
+                if allowed(identity, permission):
+                    candidates.extend(batch(key, 6))
+        else:
+            candidates = batch(body.task, 25)
     selected = set(body.selected or [])
     for action, data in candidates:
         token = effect_digest([action, data])
@@ -324,9 +415,16 @@ def prepare(body: Request, user=Depends(staff), db=Depends(database)):
             continue
         steps.append(dict(action=action, data=data, effects=effects, token=token))
     require(not selected or len(steps) == len(selected), "Selection changed. Prepare a new preview.")
+    summary = dict(
+        counts=counts,
+        eligible=sum(c["eligible"] for c in counts.values()),
+        selected=len(steps),
+        remaining=sum(c["eligible"] for c in counts.values()) - len(steps) - len(blocked),
+        blocked=blocked,
+    )
     if not steps:
-        return {"steps": [], "id": None, "blocked": blocked}
-    return dict(store_preview(db, tenant, user, steps), blocked=blocked)
+        return dict(steps=[], id=None, **summary)
+    return dict(store_preview(db, tenant, user, steps), **summary)
 
 
 def store_preview(db, tenant, user, steps):
@@ -537,9 +635,7 @@ def preview_goal(body: Goal, user=Depends(staff), db=Depends(database)):
         return preview
     return dict(
         store_preview(db, tenant, user, preview["steps"]),
-        remaining=0,
-        intent=preview["intent"],
-        tasks=preview["tasks"],
+        **{k: v for k, v in preview.items() if k != "steps"},
     )
 
 
@@ -566,11 +662,22 @@ def delegate(plan_id: str, user=Depends(staff), db=Depends(database)):
     require(not tenant.settings.get("automationPaused"), "Automation is paused.")
     if plan.expires <= now() or plan.revision != tenant.revision:
         raise HTTPException(409, "Preview changed or expired. Review again.")
+    require("delegated" not in tenant.settings.get("pausedWorkflows", []), "Delegated work paused.")
     plan.receipt = dict(
         id=plan.id,
         status="Queued",
         goal="batch" if plan.steps[-1].get("task", 1) > 1 else plan.steps[0]["goal"],
         role=user.role,
+        stepCount=len(plan.steps),
+        previewExpires=plan.expires.isoformat(),
+        scope=[
+            dict(
+                task=s.get("task", 1),
+                action=s["action"],
+                references=[r.get("id") or r.get("source") for r in s["effects"]],
+            )
+            for s in plan.steps
+        ],
         confirmedAt=now().isoformat(),
     )
     db.commit()
@@ -578,40 +685,18 @@ def delegate(plan_id: str, user=Depends(staff), db=Depends(database)):
 
 
 @router.get("/orders")
-def order_history(user=Depends(staff), db=Depends(database)):
+def order_history(
+    user=Depends(staff),
+    db=Depends(database),
+    page: int = Query(0, ge=0, le=100000),
+    search: str = Query("", max_length=100),
+    status: str = Query("", max_length=50),
+    goal: str = Query("", max_length=50),
+    start: date | None = None,
+    end: date | None = None,
+):
     require(allowed(actor(user), "convert") and allowed(actor(user), "submit"), "Purchasing access required.")
-    jobs = list(
-        db.scalars(
-            select(AssistPlan.receipt)
-            .where(
-                AssistPlan.user_id == user.id,
-                AssistPlan.tenant_id == user.tenant_id,
-                AssistPlan.receipt["status"].astext.is_not(None),
-            )
-            .order_by(AssistPlan.expires.desc())
-            .limit(20)
-        )
-    )
-    from .models import RECORDS
-
-    ids = {key for job in jobs for key in job.get("records", [])}
-    updates = {}
-    if ids:
-        for name in ("communications", "rfqs", "orders"):
-            model = RECORDS[name]
-            for row in db.scalars(
-                select(model.payload).where(model.tenant_id == user.tenant_id, model.id.in_(ids))
-            ):
-                updates[row["id"]] = {k: row[k] for k in ("id", "status", "quote", "error") if k in row}
-    return {
-        "monitor": monitor_status(db, user),
-        "jobs": [
-            dict(job, updates=[updates[k] for k in job["records"] if k in updates])
-            if job.get("records")
-            else job
-            for job in jobs
-        ],
-    }
+    return dict(history(db, user, page, search, status, goal, start, end), monitor=monitor_status(db, user))
 
 
 @router.post("/orders/{plan_id}/cancel")
@@ -645,15 +730,29 @@ def run_order_job(db, tenant, plan):
             cfg.environment == "production" or cfg.require_privileged_mfa
         ):
             require(bool(user.mfa_secret), "Two-step verification required.")
-        require(not tenant.settings.get("automationPaused"), "Automation paused.")
+        require(
+            not tenant.settings.get("automationPaused")
+            and "delegated" not in tenant.settings.get("pausedWorkflows", []),
+            "Automation paused.",
+        )
         if waiting:
             require(plan.receipt["deadline"] > now().isoformat(), "Approval window expired.")
         else:
-            require(plan.expires > now() and tenant.revision == plan.revision, "Preview changed or expired.")
+            require(plan.expires > now(), "Preview expired.")
+            require(tenant.revision == plan.revision, "Revision changed.")
         return {"identity": dict(id=user.id, name=user.name, role=current)}
 
     def execute(work: OrderWork):
         state = load(db, tenant)
+        for step in plan.steps:
+            if digest := step.get("mailDigest"):
+                from .models import QuoteInbox
+
+                inbox = db.get(QuoteInbox, tenant.id, with_for_update=True)
+                require(
+                    inbox and any(i["digest"] == digest for i in inbox.snapshot["pending"]),
+                    "Reply already reviewed.",
+                )
         if plan.steps[0]["goal"] != "orders":
             result = execute_goal(state, work["identity"], plan, waiting)
             if not waiting or result["status"] != "Waiting for approval":
@@ -712,12 +811,15 @@ def order_once(resume=False):
         )
         if not plan:
             return False
+        stamp = now().isoformat()
+        plan.receipt = dict(plan.receipt, startedAt=plan.receipt.get("startedAt", stamp), lastCheckedAt=stamp)
         try:
             with db.begin_nested():
                 tenant = tenant_lock(db, plan.tenant_id)
                 result = run_order_job(db, tenant, plan)
                 receipt = dict(plan.receipt, revision=tenant.revision)
                 if result["status"] == "Waiting for approval":
+                    receipt.setdefault("waitingSince", stamp)
                     receipt.setdefault("deadline", (now() + timedelta(days=7)).isoformat())
                     receipt["nextCheck"] = (now() + timedelta(seconds=30)).isoformat()
                 else:
@@ -727,13 +829,23 @@ def order_once(resume=False):
                     result["orders"] = receipt["orders"]
                     result["messages"] = receipt.get("messages", []) + result["messages"]
                 plan.receipt = dict(receipt, **result)
-        except (RuleError, HTTPException):
-            plan.receipt = dict(plan.receipt, status="Review required", finishedAt=now().isoformat())
+        except (RuleError, HTTPException) as exc:
+            plan.receipt = dict(
+                plan.receipt,
+                status="Review required",
+                recovery=recovery(exc, plan),
+                finishedAt=now().isoformat(),
+            )
         except Exception:
             import logging
 
             logging.getLogger(__name__).exception("Order job failed %s", plan.id)
-            plan.receipt = dict(plan.receipt, status="Failed", finishedAt=now().isoformat())
+            plan.receipt = dict(
+                plan.receipt,
+                status="Failed",
+                recovery=recovery("unexpected", plan),
+                finishedAt=now().isoformat(),
+            )
     return True
 
 

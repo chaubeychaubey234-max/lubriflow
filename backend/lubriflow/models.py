@@ -245,3 +245,16 @@ class QuoteInbox(Base):
     tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id"), primary_key=True)
     next_poll: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     snapshot: Mapped[dict] = mapped_column(JSONB)
+
+
+class ReviewEvent(Base):
+    """Append-only review decisions, independent of business document status."""
+    __tablename__ = "review_events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    reference: Mapped[str] = mapped_column(String(180))
+    action: Mapped[str] = mapped_column(String(30))
+    note: Mapped[str] = mapped_column(String(400))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=now)
+    __table_args__ = (Index("ix_review_scope","tenant_id","reference","created_at"),)

@@ -1,7 +1,6 @@
 export const procurementExamples = [
   ["Handle shortages", "عالج نقص المخزون"],
   ["Forecast reorders", "توقع احتياجات المخزون"],
-  ["Buy 20 units of Labels", "اطلب ٢٠ وحدة من Labels"],
   ["Send open RFQs", "أرسل طلبات عروض الأسعار"],
   ["Create RFQs", "جهز طلبات عروض الأسعار"],
   ["Create and send RFQs", "أنشئ وأرسل طلبات عروض الأسعار"],

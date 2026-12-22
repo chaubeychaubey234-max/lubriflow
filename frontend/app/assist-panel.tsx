@@ -1,4 +1,5 @@
-import { procurementExamples as examples } from "./agent-examples";
+import { StockPicker, QuotationInbox, JobControls } from "./agent-review";
+import { procurementExamples } from "./agent-examples";
 import { useOrderHistory } from "./use-order-history";
 import { useState, useEffect, useMemo } from "react";
 import { useDialogFocus } from "./use-dialog-focus";
@@ -69,11 +70,39 @@ export default function AssistPanel({
   const [refs, selectRefs] = useState("");
   const [importing, setImporting] = useState(false);
   const [clarification, clarify] = useState("");
-  const { jobs, historyError, reloadJobs } = useOrderHistory(
-    api,
-    scope,
-    open && canDelegate,
+  const history = useOrderHistory(api, scope, open && canDelegate);
+  const { jobs, historyError, reloadJobs } = history;
+  const sample = state.items.find(
+    (i: Row) =>
+      i.active !== false &&
+      state.suppliers.some(
+        (v: Row) =>
+          v.approved &&
+          v.id === i.supplier &&
+          (!v.qualificationUntil || v.qualificationUntil >= localDate()),
+      ),
   );
+  const examples = procurementExamples.slice();
+  if (sample)
+    examples.push([
+      "Buy 20 units of " + sample.id,
+      "اطلب ٢٠ وحدة من " + sample.id,
+    ]);
+  async function openRecord(collection: string, id: string) {
+    working(true);
+    try {
+      const fresh = await api("/workspace");
+      const row = fresh.state[collection]?.find((r: Row) => r.id === id);
+      if (!row) throw Error(text("Record unavailable", "السجل غير متاح"));
+      await refresh();
+      show(false);
+      detail({ ...row, _collection: collection });
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      working(false);
+    }
+  }
   async function cancelJob(id: string) {
     working(true);
     try {
@@ -299,7 +328,7 @@ export default function AssistPanel({
     else if (c.kind === "record") detail({ ...c.row, _collection: c.page });
     else navigate(c.key);
   }
-  async function readOffers(file?: File) {
+  async function readOffers(file?: File, digest?: string) {
     if (busy) return;
     working(true);
     reset();
@@ -309,7 +338,11 @@ export default function AssistPanel({
       const upload = new FormData();
       if (file) upload.append("file", file);
       const preview = await api(
-        file ? "/assist/quotes/email" : "/assist/quotes/inbox",
+        digest
+          ? "/assist/quotes/monitor/" + digest
+          : file
+            ? "/assist/quotes/email"
+            : "/assist/quotes/inbox",
         file ? upload : {},
       );
       if (preview.id) review(preview);
@@ -331,6 +364,7 @@ export default function AssistPanel({
     quote?: string,
     selection?: string[],
     bundle?: string[],
+    itemIds?: string[],
   ) {
     working(true);
     notify("");
@@ -353,21 +387,6 @@ export default function AssistPanel({
             });
             if (preview.clarify) {
               setProviderReady(!!preview.modelAvailable);
-              if (modelReady) {
-                const catalog: Choice[] = examples
-                  .filter(([en]) => !en.startsWith("Buy "))
-                  .map(([en, arabic]) => ({
-                    kind: "task",
-                    key: en,
-                    label: text(en, arabic),
-                    hint: "",
-                  }));
-                const matches = await suggestActions(quote, catalog).catch(
-                  () => [],
-                );
-                if (matches.length && !refs.trim() && !/[0-9٠-٩]/.test(quote))
-                  setCandidate(matches.map((m) => m.label).join("\n"));
-              }
               clarify(
                 text("Check task ", "راجع المهمة ") +
                   preview.task +
@@ -379,7 +398,15 @@ export default function AssistPanel({
                     "اختر إجراءً من الأمثلة وأضف أرقام المستندات لتحديد النطاق. لم يتم إجراء تغييرات.",
                   ),
               );
-            } else if (preview.id) review(preview);
+            } else if (preview.id)
+              review({ ...preview, original: quote, attached: refs });
+            else if (preview.method === "forecast")
+              clarify(
+                text(
+                  "No eligible demand forecast. Check demand history, pending supply and threshold planning.",
+                  "لا توجد توصية توقع مؤهلة. راجع الطلب والتوريد وحدود المخزون.",
+                ),
+              );
             else
               clarify(
                 text(
@@ -431,10 +458,11 @@ export default function AssistPanel({
           quote,
           selected: selection,
           routine: bundle,
+          itemIds,
         });
         setBlocked(result.blocked || []);
         pick(result.steps.map((step: Row) => step.token));
-        review(result.id ? result : null);
+        review(result.id ? { ...result, itemIds, quote } : null);
         if (!result.id)
           notify(text("No eligible records.", "لا توجد سجلات مؤهلة."));
       } else if (plan) {
@@ -461,6 +489,7 @@ export default function AssistPanel({
             receipt.completed,
         );
         await refresh();
+        reloadJobs();
       }
     } catch (error) {
       notify((error as Error).message);
@@ -571,8 +600,8 @@ export default function AssistPanel({
                     </label>
                     <p>
                       {text(
-                        "Combine up to eight tasks. Put IDs next to each task. For example, “Buy 20 Labels, then draft POs for PR-000001”.",
-                        "اجمع حتى ثماني مهام واكتب أرقام المستندات بجانب كل مهمة. مثال، اطلب ٢٠ وحدة من Labels ثم أنشئ أوامر شراء.",
+                        "Combine up to eight tasks. Put IDs next to each task. For example, “Draft POs for PR-000001, then create RFQs for PR-000002”.",
+                        "اجمع حتى ثماني مهام واكتب أرقام المستندات بجانب كل مهمة. مثال، أنشئ أوامر شراء PR-000001 ثم جهز طلبات عروض الأسعار PR-000002.",
                       )}
                     </p>
                     <label>
@@ -716,11 +745,16 @@ export default function AssistPanel({
                         type="button"
                         disabled={busy}
                         onClick={() => {
-                          const ids = instruction.match(
-                            /\b(?:PR|RFQ|REQQUOTE|PO)-\d{6,}\b/gi,
-                          );
-                          if (ids?.length && !refs.trim())
-                            selectRefs(ids.join(", "));
+                          if (
+                            !window.confirm(
+                              text(
+                                "Replace the instruction and review a fresh preview?",
+                                "استبدال التعليمات ومراجعة معاينة جديدة؟",
+                              ),
+                            )
+                          )
+                            return;
+                          selectRefs("");
                           instruct(candidate);
                           setCandidate("");
                           clarify("");
@@ -735,27 +769,29 @@ export default function AssistPanel({
                     <summary>
                       {text("Choose an example", "اختر مثالاً")}
                     </summary>
-                    <p>
-                      {text(
-                        "For competing quotes, replace supplier names and the request ID in this example.",
-                        "للمنافسة استبدل أسماء الموردين ورقم الطلب في المثال.",
-                      )}
-                    </p>
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        instruct(
-                          "Invite Supplier A and Supplier B for PR-000001",
-                        )
-                      }
-                    >
-                      Invite Supplier A and Supplier B for PR-000001
-                    </button>
+                    {sample && (
+                      <p>
+                        {sample.id} · {sample.name} ({sample.unit})
+                      </p>
+                    )}
                     {examples.map(([en, arabic]) => (
                       <button
                         key={en}
                         disabled={busy}
                         onClick={() => {
+                          selectRefs("");
+                          if (en.startsWith("Award")) {
+                            const ref = window
+                              .prompt(
+                                text(
+                                  "Enter the quotation ID (RFQ-…)",
+                                  "أدخل رقم عرض السعر",
+                                ),
+                              )
+                              ?.trim();
+                            if (!ref) return;
+                            selectRefs(ref);
+                          }
                           instruct(text(en, arabic));
                           setCandidate("");
                           clarify("");
@@ -787,6 +823,26 @@ export default function AssistPanel({
                       "قارن عروض الموردين الحالية",
                     )}
                   </button>
+                  <StockPicker
+                    api={api}
+                    state={state}
+                    busy={busy}
+                    ar={ar}
+                    preview={(ids) =>
+                      run("replenish", undefined, undefined, undefined, ids)
+                    }
+                  />
+                  <QuotationInbox
+                    api={api}
+                    state={state}
+                    busy={busy}
+                    ar={ar}
+                    monitor={history.data?.monitor}
+                    open={openRecord}
+                    review={(digest) => readOffers(undefined, digest)}
+                    reload={reloadJobs}
+                  />
+                  <JobControls history={history} ar={ar} />
                   {historyError && (
                     <button onClick={() => reloadJobs()}>
                       {text("Retry job history", "إعادة تحميل السجل")}
@@ -798,7 +854,65 @@ export default function AssistPanel({
                         {text("Delegated work", "المهام المفوضة")}
                       </summary>
                       {jobs.map((j) => (
-                        <p key={j.id}>
+                        <section key={j.id} className="lf-review">
+                          <details>
+                            <summary>
+                              {j.goal} · {j.id}
+                            </summary>
+                            {j.scope?.map((r: Row, i: number) => (
+                              <p key={i}>
+                                {i + 1}. {r.action} · {r.references.join(", ")}
+                              </p>
+                            ))}
+                            {[
+                              ["confirmedAt", "Confirmed", "تم التأكيد"],
+                              ["startedAt", "Worker started", "بدء التنفيذ"],
+                              [
+                                "waitingSince",
+                                "Approval requested",
+                                "طلب الموافقة",
+                              ],
+                              ["lastCheckedAt", "Last worker check", "آخر فحص"],
+                              [
+                                "nextCheck",
+                                "Next approval check",
+                                "الفحص القادم",
+                              ],
+                              ["finishedAt", "Finished", "انتهت المهمة"],
+                            ].map(
+                              ([key, en, arabic]) =>
+                                j[key] &&
+                                (key !== "nextCheck" ||
+                                  j.status === "Waiting for approval") && (
+                                  <p key={key}>
+                                    {text(en, arabic)} ·{" "}
+                                    {new Date(j[key]).toLocaleString(
+                                      ar ? "ar-AE" : "en",
+                                    )}
+                                  </p>
+                                ),
+                            )}
+                          </details>
+                          {j.recovery && (
+                            <p role="alert">
+                              {j.recovery.code} · {j.recovery.task || "—"} ·{" "}
+                              {j.recovery.recommendation} ·{" "}
+                              {text("Committed steps", "الخطوات المنجزة")}{" "}
+                              {j.recovery.committedSteps.length} ·{" "}
+                              {text("Remaining", "المتبقي")}{" "}
+                              {j.recovery.remaining}
+                            </p>
+                          )}
+                          {j.deadline &&
+                            j.status === "Waiting for approval" &&
+                            Date.parse(j.deadline) - Date.now() < 86400000 && (
+                              <strong>
+                                {text(
+                                  "Approval due within 24 hours",
+                                  "الموافقة مطلوبة خلال ٢٤ ساعة",
+                                )}
+                              </strong>
+                            )}
                           {new Date(j.confirmedAt).toLocaleString(
                             ar ? "ar-AE" : "en",
                           )}{" "}
@@ -828,6 +942,23 @@ export default function AssistPanel({
                           {j.deadline &&
                             j.status === "Waiting for approval" &&
                             " · " + new Date(j.deadline).toLocaleString()}
+                          {(j.records || j.orders || []).map((id: string) => {
+                            const collection =
+                              j.updates?.find((r: Row) => r.id === id)
+                                ?.collection ||
+                              (id.startsWith("PO-") ? "orders" : null);
+                            return (
+                              collection && (
+                                <button
+                                  key={id}
+                                  disabled={busy}
+                                  onClick={() => openRecord(collection, id)}
+                                >
+                                  {text("Open", "فتح")} {id}
+                                </button>
+                              )
+                            );
+                          })}
                           {j.updates?.map((u: Row) => (
                             <span key={u.id}>
                               {" "}
@@ -886,26 +1017,6 @@ export default function AssistPanel({
                               )}
                             </button>
                           )}
-                          {j.status === "Completed" && (
-                            <button
-                              disabled={busy}
-                              onClick={async () => {
-                                await refresh();
-                                show(false);
-                                navigate(
-                                  j.goal === "emailQuote"
-                                    ? "quotes"
-                                    : j.goal === "source"
-                                      ? "rfqs"
-                                      : j.goal === "draft"
-                                        ? "orders"
-                                        : "requisitions",
-                                );
-                              }}
-                            >
-                              {text("Open records", "فتح السجلات")}
-                            </button>
-                          )}
                           {j.status === "Queued" && (
                             <button
                               disabled={busy}
@@ -931,7 +1042,7 @@ export default function AssistPanel({
                               " · Check existing records before preparing another preview.",
                               " · راجع السجلات قبل إعداد معاينة جديدة.",
                             )}
-                        </p>
+                        </section>
                       ))}
                     </details>
                   )}
@@ -1311,6 +1422,34 @@ export default function AssistPanel({
               )}
               {plan && (
                 <>
+                  {plan.original && (
+                    <section className="lf-review">
+                      <strong>
+                        {text("Original request", "الطلب الأصلي")}
+                      </strong>
+                      <p>
+                        {plan.original} {plan.attached}
+                      </p>
+                      {text("Recipients", "المستلمون")}{" "}
+                      {
+                        new Set(
+                          plan.steps
+                            .flatMap((s: Row) =>
+                              s.effects.map((e: Row) => e.recipient),
+                            )
+                            .filter(Boolean),
+                        ).size
+                      }
+                    </section>
+                  )}
+                  {plan.eligible != null && (
+                    <p>
+                      {plan.method || ""} · {text("Eligible", "مؤهل")}{" "}
+                      {plan.eligible} · {text("Selected", "محدد")}{" "}
+                      {plan.selected} · {text("Remaining", "متبقي")}{" "}
+                      {plan.remaining}
+                    </p>
+                  )}
                   <p className="lf-helper">
                     {text("Preview expires", "تنتهي المعاينة")}{" "}
                     {new Date(plan.expires).toLocaleTimeString(
@@ -1525,9 +1664,10 @@ export default function AssistPanel({
                       onClick={() =>
                         run(
                           taskKey,
-                          undefined,
+                          plan.quote,
                           selected,
                           custom.length ? custom : undefined,
+                          plan.itemIds,
                         )
                       }
                     >

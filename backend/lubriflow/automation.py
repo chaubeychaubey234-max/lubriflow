@@ -23,7 +23,7 @@ def build_graph(checkpointer):
     def plan(state: RunState):
         with Session.begin() as db:
             s = load(db, tenant_lock(db, state["tenant_id"]))
-            commands = automation_plan(s)
+            commands = [] if "routines" in s["settings"].get("pausedWorkflows",[]) else automation_plan(s)
             hashes = []
             for action, data in commands:
                 try:
@@ -40,7 +40,7 @@ def build_graph(checkpointer):
             try:
                 with Session.begin() as db:
                     tenant = tenant_lock(db, state["tenant_id"])
-                    if tenant.settings.get("mode") != "automatic" or tenant.settings.get("automationPaused", False):
+                    if "routines" in tenant.settings.get("pausedWorkflows",[]) or tenant.settings.get("mode") != "automatic" or tenant.settings.get("automationPaused", False):
                         skipped.append("Automation disabled during this run.")
                         break
                     # A policy change after planning must revoke the corresponding authority.

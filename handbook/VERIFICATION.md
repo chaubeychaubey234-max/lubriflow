@@ -1,4 +1,6 @@
-# Verification record
+# Historical verification record
+
+For the latest local review, see [test results](../TEST_RESULTS.md).
 
 [Home](../README.md) · [Review scenarios](REVIEW.md) · [Development](../CONTRIBUTING.md)
 

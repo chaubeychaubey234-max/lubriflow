@@ -109,12 +109,14 @@ def messaging_once():
                 continue
             s = load(db, tenant)
             before = json.dumps(s, sort_keys=True)
-            plan_messages(s)
+            paused=tenant.settings.get("automationPaused") or "delivery" in tenant.settings.get("pausedWorkflows",[])
+            if not paused:
+                plan_messages(s)
             sending = [x for x in s["communications"] if x["status"] == "Sending"]
             for message in sending:
                 if datetime.fromisoformat(message["attemptedAt"]) < now() - timedelta(minutes=10):
                     event(message, "Uncertain", "Worker stopped during delivery; review provider logs before resending.")
-            if not sending and not tenant.settings.get("automationPaused"):
+            if not sending and not paused:
                 for message in reversed(s["communications"]):
                     if message["status"] not in {"Queued", "Retry"} or message.get("nextAttemptAt", "") > now().isoformat():
                         continue

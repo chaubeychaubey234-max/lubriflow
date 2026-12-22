@@ -1,0 +1,40 @@
+# Verification record for the review branch
+
+All runs used synthetic data. Baseline f88cfe5 passed 320 backend and six frontend tests. The reviewed tree passed 706 backend tests in 19.30 seconds, six Node tests, Ruff, TypeScript and the production frontend build. The backend count includes 352 parameterized deterministic instructions. It is not a count of independent product features.
+
+## Browser
+
+Chrome with the production Next.js build and local FastAPI. All eight sign-ins passed. The navigation runner activated 234 entries, repeated across roles, and checked the active link and document width at 1366 and 390 CSS pixels. Counts were admin 35, buyer 28, approver 28, finance 34, stores 27, sales 28, quality 27 and requester 27. One run found an eight-pixel overflow on admin settings. Wrapping list actions fixed it on rerun.
+
+Financial books fit at 1366, 1280, 1093, 911, 683 and 390 CSS pixels for admin and finance in English and Arabic. The period-close button regained focus after Shift+Tab and Tab. A blocked job-history request recovered on retry. These checks do not establish device compatibility, accessible keyboard order across the whole application or native 200% zoom support.
+
+The 12 existing browser acceptance checks passed.
+
+1. Independent finance approval and payment recording
+2. Invoice CSV preview, confirmation and persisted AED 210 total
+3. Opening journal confirmation
+4. Settlement import
+5. Stock movement import
+6. Five reconciled finance CSV downloads
+7. Buyer, approver, stores and finance through closure
+8. Bank matching with a single recorded payment
+9. Inspection rejection, invoice exception, supplier credit and return
+10. Arabic right-to-left payment preview
+11. Arabic purchase order entry
+12. Arabic printed invoice preview and AED 21 total
+
+## Local replay
+
+Use the documented project dependencies, PostgreSQL server and client binaries on PATH, Node, Chrome and the activated project Python environment. Run from this checkout with ports 3317 and 58321 free. The browser check needs a fresh standalone build with the specified API destination. Do not point the runner at a live service.
+
+```sh
+python scripts/check_database.py --upgrade-check
+ruff check backend scripts/check_database.py scripts/review_browser.py scripts/source_index.py
+node --test frontend/tests/*.test.mjs
+npm --prefix frontend run typecheck
+API_INTERNAL_URL=http://127.0.0.1:58321 npm --prefix frontend run build
+python scripts/check_database.py --browser
+python scripts/source_index.py --check
+```
+
+The database harness creates temporary socket-only PostgreSQL clusters, suppresses live messaging and mailbox monitoring, and stops the cluster on exit. Browser roles use disposable credentials. Inspect [audit findings](AUDIT_FINDINGS.md) for the evidence boundaries and [evaluation](AGENT_EVALUATION.md) for parser results.
