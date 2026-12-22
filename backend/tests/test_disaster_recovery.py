@@ -57,9 +57,15 @@ def test_full_database_restore_drill(tmp_path, backup_key):
     from psycopg import sql
     from sqlalchemy import create_engine, text
     from sqlalchemy.engine import make_url
+    from langgraph.checkpoint.postgres import PostgresSaver
     from lubriflow.config import settings
     from lubriflow.disaster_recovery import export_bundle, verify_bundle, restore_bundle
     source = settings().database_url
+    # Recovery must be testable independently of the worker integration test.
+    source_url = make_url(source)
+    source_args = {**source_url.query, **source_url.translate_connect_args(username="user", database="dbname")}
+    with psycopg.connect(**source_args, autocommit=True) as checkpoint_connection:
+        PostgresSaver(checkpoint_connection).setup()
     target_name = "lubriflow_restore_test_" + uuid4().hex[:12]
     target = make_url(source).set(database=target_name).render_as_string(hide_password=False)
     parsed = make_url(source).set(database="postgres")

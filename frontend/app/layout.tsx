@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./styles.css";
+import "./workspace.css";
 export const metadata: Metadata = {
   title: "LubriFlow · Purchasing workspace",
   description: "Industrial purchasing, inventory and financial controls.",

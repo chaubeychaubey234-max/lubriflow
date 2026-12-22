@@ -145,6 +145,8 @@ def escalation_once():
         try:
             with Session.begin() as db:
                 tenant = tenant_lock(db, tenant_id)
+                if tenant.settings.get("automationPaused"):
+                    continue
                 state = load(db, tenant)
                 changed = False
                 for order in state["orders"]:

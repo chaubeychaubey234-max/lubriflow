@@ -1,3 +1,5 @@
+"""Company setup, membership administration and access management routes."""
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select

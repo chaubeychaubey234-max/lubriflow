@@ -1,6 +1,7 @@
 """SSO boundaries tested locally; live identity-provider acceptance is separate."""
 from types import SimpleNamespace
 from datetime import timedelta
+import os
 import pytest
 from fastapi import HTTPException, FastAPI
 from fastapi.testclient import TestClient
@@ -41,6 +42,10 @@ def test_binding_tenant_and_mfa_boundaries(client, monkeypatch):  # noqa: F811
     assert client.get('/api/workspace').status_code == 401  # unlink revokes sessions
 
 
+@pytest.mark.skipif(
+    "lubriflow_test" not in os.getenv("DATABASE_URL", ""),
+    reason="Dedicated PostgreSQL test URL required",
+)
 def test_callback_missing_expired_and_failed_state(monkeypatch):
     monkeypatch.setattr(sso, 'settings', lambda: CFG)
     app = FastAPI()

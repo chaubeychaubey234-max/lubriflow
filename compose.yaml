@@ -37,7 +37,18 @@ services:
       postgres: {condition: service_healthy}
   api:
     build: {context: ., dockerfile: backend/Dockerfile}
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      AGENT_MODEL_URL: ${AGENT_MODEL_URL:-}
+      AGENT_MODEL_NAME: ${AGENT_MODEL_NAME:-}
+      AGENT_MODEL_KEY: ${AGENT_MODEL_KEY:-}
+      AGENT_MODEL_COMPANIES: ${AGENT_MODEL_COMPANIES:-[]}
+      QUOTE_MAIL_MONITOR: ${QUOTE_MAIL_MONITOR:-false}
+      QUOTE_MAIL_HOST: ${QUOTE_MAIL_HOST:-}
+      QUOTE_MAIL_USER: ${QUOTE_MAIL_USER:-}
+      QUOTE_MAIL_PASSWORD: ${QUOTE_MAIL_PASSWORD:-}
+      QUOTE_MAIL_COMPANY: ${QUOTE_MAIL_COMPANY:-}
+      WEB_CONCURRENCY: ${API_WORKERS:-1}
     volumes: ["documents:/app/var/documents"]
     command: ["uv", "run", "--no-sync", "uvicorn", "lubriflow.api:app", "--host", "0.0.0.0", "--port", "8000"]
     depends_on:
@@ -70,7 +81,7 @@ services:
       BACKUP_BUCKET: ${BACKUP_BUCKET:-}
       BACKUP_ENDPOINT_URL: ${BACKUP_ENDPOINT_URL:-}
     volumes: ["documents:/app/var/documents:ro", "recovery:/app/var/recovery"]
-    command: ["uv", "run", "--no-sync", "python", "-m", "lubriflow.disaster_recovery", "service", "/app/var/recovery", "--upload", "--interval-hours", "24"]
+    command: ["uv", "run", "--no-sync", "python", "-m", "lubriflow.disaster_recovery", "service", "/app/var/recovery", "--upload", "--interval-hours", "${BACKUP_INTERVAL_HOURS:-1}"]
     depends_on:
       migrate: {condition: service_completed_successfully}
     restart: "on-failure:3"

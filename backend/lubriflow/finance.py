@@ -1,3 +1,5 @@
+"""Ledger definitions and finance operations over the selected company state."""
+
 from .domain import (
     require,
     text,
@@ -561,7 +563,8 @@ def reports(s, start, end):
                 supplier=i["supplier"],
                 due=i["due"],
                 amount=i["amount"],
-                balance=money(open_as_of(s, i, "supplier", end)),
+                currency=i.get("currency",s["settings"]["currency"]),
+                balance=float(open_as_of(s, i, "supplier", end)),
             )
             for i in s["invoices"] + [i for i in s["accountingDocuments"] if i["side"] == "supplier"]
             if i["status"] in {"Posted", "Part paid", "Paid"} and i["date"] <= end
@@ -572,7 +575,8 @@ def reports(s, start, end):
                 customer=i["customer"],
                 due=i["due"],
                 amount=i["amount"] if i.get("accountingDocument") else totals(i)["total"],
-                balance=money(open_as_of(s, i, "customer", end)),
+                currency=i.get("currency",s["settings"]["currency"]),
+                balance=float(open_as_of(s, i, "customer", end)),
             )
             for i in s["salesInvoices"] + [i for i in s["accountingDocuments"] if i["side"] == "customer"]
             if i["status"] == "Posted" and i["date"] <= end

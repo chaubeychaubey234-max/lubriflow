@@ -1,4 +1,6 @@
 "use client";
+import { arabicLabel } from "./arabic";
+import { voucher } from "./voucher.mjs";
 import AccountingWorkbench from "./accounting-workbench";
 import ProcurementDashboard from "./procurement-dashboard";
 import MaterialPlanner from "./material-planner";
@@ -6,6 +8,12 @@ import CompanySetup from "./company-setup";
 import BankSplit from "./bank-split";
 import { useEffect, useState, useCallback, useRef } from "react";
 import AccountSecurity from "./security";
+import { useDialogFocus } from "./use-dialog-focus";
+import AssistPanel from "./assist-panel";
+import Overview from "./overview";
+import {tasks,contexts,type Launch} from "./workspace-actions";
+import {FileText,Inbox,Send,Users,Boxes,Truck,ShoppingCart,BookOpen,Receipt,Tags,ChartNoAxesCombined,CreditCard,RotateCcw,Landmark,Factory,ScrollText,MessageCircle,Clock3,FileCheck2,ClipboardCheck,Archive,FilePlus2,PackageOpen,Handshake,Layers3,Sparkles} from "lucide-react";
+import { visiblePage } from "./navigation.mjs";
 import {
   ArrowUpRight,
   ChevronRight,
@@ -20,8 +28,6 @@ import {
   LayoutDashboard,
   X,
   Download,
-  FileText,
-  ShieldCheck,
   Workflow,
   Wallet,
 } from "lucide-react";
@@ -64,7 +70,12 @@ async function downloadDocument(id: string, name: string) {
 async function api(path: string, body?: unknown, method?: string) {
   if (['/auth/login', '/auth/logout'].includes(path)) sessionStorage.removeItem('lubriflow-company');
   const isFile = body instanceof FormData;
+  const startup = ["/auth/me", "/auth/sso/config", "/auth/login", "/companies", "/workspace", "/portal"].includes(path);
+  const controller = startup ? new AbortController() : undefined;
+  const timer = controller && window.setTimeout(() => controller.abort(), path === "/auth/me" ? 12000 : 30000);
+  try {
   const response = await fetch("/api" + path, {
+    signal: controller?.signal,
     method: method || (body ? "POST" : "GET"),
     credentials: "same-origin",
     headers: {
@@ -83,6 +94,14 @@ async function api(path: string, body?: unknown, method?: string) {
       response.status,
     );
   return out;
+  } catch (error) {
+    if (controller?.signal.aborted) throw new Error("Connection timed out. Reload the page to check your session.");
+    if (startup && (error instanceof SyntaxError || error instanceof TypeError))
+      throw new Error("Could not reach LubriFlow. Check your connection and reload the page.");
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 const permissions: Record<string, string[]> = {
   requester: ["requisition", "comment"],
@@ -143,22 +162,44 @@ const permissions: Record<string, string[]> = {
 };
 const can = (actor: Row | null, action: string) =>
   actor?.role === "admin" || !!permissions[actor?.role || ""]?.includes(action);
-const icon = (key: string) =>
-  key === "overview" ? (
-    <LayoutDashboard size={18} />
-  ) : key === "automation" ? (
-    <Workflow size={18} />
-  ) : key === "settings" ? (
-    <Settings size={18} />
-  ) : key === "items" ? (
-    <Package size={18} />
-  ) : key === "books" ? (
-    <Wallet size={18} />
-  ) : (
-    <ClipboardList size={18} />
-  );
-
+const currencyStep = (currency: string) =>
+  ["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"].includes(currency.toUpperCase()) ? "0.001" :
+  ["BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF"].includes(currency.toUpperCase()) ? "1" : "0.01";
+const arabicPageTitles: Record<string, string> = {
+  stockCounts: "جرد المخزون", reservations: "حجوزات المخزون", landedCosts: "تكاليف الاستيراد والشحن",
+  salesQuotes: "عروض أسعار العملاء", salesReturns: "مرتجعات العملاء", customerCredits: "إشعارات دائنة للعملاء",
+  boms: "قوائم المواد", productionOrders: "أوامر الإنتاج", rfqs: "طلبات عروض الأسعار",
+  communications: "رسائل الموردين", returns: "مرتجعات الموردين", credits: "إشعارات دائنة من الموردين",
+  payments: "سجل المدفوعات", deliveries: "تسليمات العملاء", customerPayments: "مقبوضات العملاء",
+  bankStatements: "التسوية المصرفية", assets: "الأصول الثابتة", suppliers: "الموردون",
+  prices: "اتفاقيات الأسعار", portalSubmissions: "التعاون مع الموردين", drafts: "المسودات", audit: "سجل التدقيق",
+  overview: "نظرة عامة", requisitions: "طلبات الشراء", quotes: "عروض الموردين", orders: "أوامر الشراء",
+  receipts: "استلام البضائع", invoices: "فواتير الموردين", items: "المواد والمخزون", stockPositions: "مواقع المخزون",
+  salesOrders: "طلبات المبيعات", salesInvoices: "فواتير المبيعات", books: "الحسابات", automation: "الأتمتة",
+  procurementInsights: "تحليلات المشتريات", settings: "الإعدادات", documents: "المستندات",
+};
+const sections = [
+ ["Workspace","مساحة العمل","overview","drafts","procurementInsights","automation"],
+ ["Purchasing","المشتريات","requisitions","rfqs","quotes","orders","receipts","invoices","returns","credits","suppliers","prices","communications","portalSubmissions","documents"],
+ ["Inventory","المخزون","items","stockPositions","stockCounts","reservations","landedCosts","boms","productionOrders"],
+ ["Finance","المالية","books","payments","bankStatements","assets"],
+ ["Sales","المبيعات","salesQuotes","salesOrders","deliveries","salesInvoices","salesReturns","customerCredits","customerPayments"],
+ ["Administration","الإدارة","audit","settings"]
+];
+const icons:Record<string,typeof ClipboardList>={overview:LayoutDashboard,automation:Workflow,settings:Settings,items:Package,books:BookOpen,procurementInsights:ChartNoAxesCombined,orders:ShoppingCart,requisitions:FilePlus2,rfqs:Send,quotes:FileText,receipts:PackageOpen,invoices:Receipt,returns:RotateCcw,credits:CreditCard,payments:Wallet,bankStatements:Landmark,suppliers:Users,prices:Tags,documents:Archive,communications:MessageCircle,portalSubmissions:Handshake,stockPositions:Boxes,stockCounts:ClipboardCheck,reservations:Clock3,boms:Layers3,productionOrders:Factory,deliveries:Truck,drafts:Inbox,audit:ScrollText,salesOrders:ShoppingCart,salesInvoices:FileCheck2};
 export default function Workspace() {
+  const refreshVersion = useRef(0);
+  const [ready, setReady] = useState(false);
+  useEffect(() => { setReady(true); }, []);
+  const [launch,assist]=useState<Launch|null>(null);
+  const [financeStart,seedFinance]=useState<{key:string;data:Row;stamp:number}>();
+  function prepareForm(key:string,data:Row){
+    if(key.startsWith("finance/")){
+      seedFinance({key:key.slice(8),data,stamp:Date.now()});navigate("books");
+    }else open(key,data);
+  }
+  const [navSearch,filterNav]=useState("");
+  const navigate=(p:string)=>{setPage(p);setSearch("");filterNav("");window.scrollTo(0,0);};
   const [sso, setSso] = useState({ enabled: false, passwordEnabled: true });
   useEffect(() => { api("/auth/sso/config").then(setSso).catch(() => {}); }, []);
   const [actor, setActor] = useState<Row | null>(null),
@@ -175,9 +216,12 @@ export default function Workspace() {
     [values, setValues] = useState<Row>({}),
     [detail, setDetail] = useState<Row | null>(null),
     [finance, setFinance] = useState<Row | null>(null),
+    [uaeVatRecon, setUaeVatRecon] = useState<Row | null>(null),
+    [uaeCompliance, setUaeCompliance] = useState<Row | null>(null),
     [inventory, setInventory] = useState<Row | null>(null),
     [trace, setTrace] = useState<Row | null>(null),
     [runs, setRuns] = useState<Row[]>([]),
+    [automationPreview, setAutomationPreview] = useState<Row | null>(null),
     [users, setUsers] = useState<Row[]>([]),
     [memberships, setMemberships] = useState<Row[]>([]),
     [ocr, setOcr] = useState<Row | null>(null),
@@ -192,12 +236,24 @@ export default function Workspace() {
   const [mfaRequired, setMfaRequired] = useState(false);
   const [bankSelected, setBankSelected] = useState<string[]>([]);
   const [tablePages, setTablePages] = useState<Record<string, number>>({});
+  const voucherDialogRef = useDialogFocus(Boolean(modal));
+  const detailDialogRef = useDialogFocus(Boolean(detail));
   useEffect(() => {setTablePages({}); setBankMatches(null); setBankSelected([]);}, [page, search]);
   const saveGuard = useRef(false),
     searchRef = useRef<HTMLInputElement>(null);
+  const [loginArabic,setLoginArabic] = useState(false);
+  const language = (actor ? state?.settings.language === "ar" : loginArabic) ? "ar" : "en";
+  const t = (s:string) => language === "ar" ? arabicLabel(s) : s;
+  const pageTitle = (key: string, fallback: string) => language === "ar" ? (arabicPageTitles[key] || fallback) : fallback;
+  useEffect(() => {
+    document.documentElement.lang = language;
+    document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
+  }, [language]);
   const refresh = useCallback(async () => {
+    const version = ++refreshVersion.current;
     try {
       const user = await api("/auth/me");
+      if (version !== refreshVersion.current) return;
       setActor(user);
       if (user.role === "supplier") {
         sessionStorage.removeItem('lubriflow-company');
@@ -205,6 +261,7 @@ export default function Workspace() {
         return;
       }
       const directory = await api('/companies');
+      if (version !== refreshVersion.current) return;
       setCompanies(directory.companies);
       let selected = sessionStorage.getItem('lubriflow-company') || '';
       if (!directory.companies.some((company: Row) => company.id === selected)) {
@@ -214,31 +271,41 @@ export default function Workspace() {
       }
       setSelectedCompany(selected);
       const out = await api("/workspace");
+      if (version !== refreshVersion.current) return;
       setActor(out.actor);
       setState(out.state);
       setRevision(out.revision);
       setMfaRequired(false);
     } catch (e) {
+      if (version !== refreshVersion.current) return;
       const error = (e as Error).message;
       if (error === 'MFA enrollment required before privileged company access.') setMfaRequired(true);
       if (error === "Sign in required.") setActor(null);
       else setMessage(error);
     } finally {
-      setLoading(false);
+      if (version === refreshVersion.current) setLoading(false);
     }
   }, []);
   useEffect(() => {
     refresh();
   }, [refresh]);
   useEffect(() => {
-    if (!actor || !state) return;
+    setUaeVatRecon(null);
+    setUaeCompliance(null);
+  }, [selectedCompany, revision, period.start, period.end]);
+  useEffect(() => {
+    if (!actor || !state) {setFinance(null);return;}
+    let currentRequest = true;
     const run = async () => {
       try {
-        if (page === "books")
-          setFinance(
-            await api("/finance?start=" + period.start + "&end=" + period.end),
-          );
-        if (page === "automation") setRuns(await api("/automation"));
+        if (page === "books" && ["admin","finance"].includes(actor.role)) {
+          const result=await api("/finance?start=" + period.start + "&end=" + period.end);
+          if(currentRequest) setFinance(result);
+        }
+        if (page === "automation") {
+          setRuns(await api("/automation"));
+          setAutomationPreview(await api("/automation/preview"));
+        }
         if (page === "stockPositions") setInventory(await api("/inventory-report"));
         if (["settings", "orders", "overview"].includes(page) && actor.role === "admin")
           setUsers(await api("/users"));
@@ -251,7 +318,9 @@ export default function Workspace() {
       }
     };
     run();
-  }, [page, revision, actor?.role, period.start, period.end]);
+    return () => {currentRequest=false;};
+  }, [page, revision, selectedCompany, actor?.id, actor?.role, period.start, period.end]);
+  useEffect(()=>{setFinance(null);},[actor?.id,actor?.role,selectedCompany,period.start,period.end]);
   const open = (action: string, data: Row = {}) => {
     const today = localDate();
     setValues({
@@ -297,6 +366,10 @@ export default function Workspace() {
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if ((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"&&actor&&!modal&&!detail){
+        e.preventDefault();assist({});return;
+      }
+      if (document.querySelector(".lf-veil"))return;
       if (e.key === "Escape") {
         setModal(null);
         setDetail(null);
@@ -323,7 +396,7 @@ export default function Workspace() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [actor, modal, state]);
+  }, [actor, modal, detail, state]);
   const pendingCommand = useRef<{
     signature: string;
     requestId: string;
@@ -344,6 +417,7 @@ export default function Workspace() {
         revision,
       });
       setState(out.state);
+      setUaeVatRecon(null);
       setRevision(out.revision);
       if (close) setModal(null);
       setDetail(null);
@@ -405,7 +479,8 @@ export default function Workspace() {
           Object.assign(next, {
             lines: source.lines.map((l: Row) => ({ ...l })),
             tax: po?.tax || 0,
-            freight: 0,
+            currency: po?.currency || state?.settings.currency,
+            freight: source.freight || 0,
             amount: total(source),
             due: addDays(old.date || localDate(), po?.paymentDays || 30),
           });
@@ -532,7 +607,7 @@ export default function Workspace() {
           [
             "invoice",
             "Enter bill",
-            { po: r.id, lines: r.lines, tax: r.tax, amount: total(r) },
+            { po: r.id, lines: r.lines, currency:r.currency, freight:r.freight || 0, tax: r.tax, amount: total(r), due:addDays(localDate(),r.paymentDays ?? 30) },
           ],
           ["preclose", "Preclose", { id: r.id, lines: r.lines }],
         );
@@ -602,7 +677,7 @@ export default function Workspace() {
               : command(action, data || { id: r.id })
           }
         >
-          {label}
+          {t(label)}
         </button>
       ));
   }
@@ -619,11 +694,11 @@ export default function Workspace() {
         <table>
           <thead>
             <tr>
-              <th>Reference / name</th>
-              <th>Date / supplier</th>
-              <th>Status</th>
-              <th className="numeric">Value / quantity</th>
-              <th>Actions</th>
+              <th>{language === "ar" ? "المرجع / الاسم" : "Reference / name"}</th>
+              <th>{language === "ar" ? "التاريخ / المورد" : "Date / supplier"}</th>
+              <th>{language === "ar" ? "الحالة" : "Status"}</th>
+              <th className="numeric">{language === "ar" ? "القيمة / الكمية" : "Value / quantity"}</th>
+              <th>{language === "ar" ? "الإجراءات" : "Actions"}</th>
             </tr>
           </thead>
           <tbody>
@@ -655,7 +730,7 @@ export default function Workspace() {
                         : "")
                     }
                   >
-                    {r.status ||
+                    {t(r.status ||
                       (r.approved !== undefined
                         ? r.approved && (!r.qualificationUntil || r.qualificationUntil >= localDate())
                           ? "Qualified"
@@ -664,16 +739,16 @@ export default function Workspace() {
                           ? r.active
                             ? "Active"
                             : "Inactive"
-                          : "Recorded")}
+                          : "Recorded"))}
                   </span>
                 </td>
                 <td className="numeric">
                   {collection === "items"
                     ? `${r.stock} ${r.unit}`
                     : r.amount !== undefined
-                      ? money(r.amount)
+                      ? money(r.amount,r.currency)
                       : r.lines
-                        ? money(total(r))
+                        ? money(total(r),r.currency)
                         : r.price !== undefined
                           ? money(r.price)
                           : "—"}
@@ -708,8 +783,8 @@ export default function Workspace() {
         {!filtered.length && (
           <div className="empty">
             <FileText />
-            <h3>No records to show</h3>
-            <p>Create your first entry or adjust the search.</p>
+            <h3>{language === "ar" ? "لا توجد سجلات للعرض" : "No records to show"}</h3>
+            <p>{language === "ar" ? "أضف سجلاً أو عدّل البحث." : "Create your first entry or adjust the search."}</p>
           </div>
         )}
       </div>
@@ -722,7 +797,7 @@ export default function Workspace() {
       return (
         <div className="full" key={key}>
           <h3>Item lines</h3>
-          <label>Scan item barcode / SKU and press Enter
+          <label>{language === "ar" ? "امسح الرمز الشريطي أو رمز الصنف واضغط على إدخال" : "Scan item barcode / SKU and press Enter"}
             <input aria-label="Scan item barcode" onKeyDown={async e => {
               if (e.key !== "Enter") return;
               e.preventDefault();
@@ -745,12 +820,16 @@ export default function Workspace() {
             <table>
               <thead>
                 <tr>
-                  <th>Item</th>
-                  <th>Quantity</th>
-                  <th>Rate</th>
-                  <th>Discount %</th>
-                  <th>Tax %</th>
-                  <th>Bin / lot / serial / reservation</th>
+                  <th>{t("Item")}</th>
+                  <th>{t("Unit")}</th>
+                  <th>{t("Quantity")}</th>
+                  <th>{t("Rate")}</th>
+                  <th>{t("Discount %")}</th>
+                  <th>{t("Tax %")}</th>
+                  <th>{t("Tax treatment")}</th>
+                  <th>{t("Tax profile")}</th>
+                  <th>{t("Input VAT recovery %")}</th>
+                  <th>{t("Bin / lot / serial / reservation")}</th>
                   <th />
                 </tr>
               </thead>
@@ -759,12 +838,12 @@ export default function Workspace() {
                   <tr key={index}>
                     <td>
                       <select
-                        aria-label="Item"
+                        aria-label={t("Item")}
                         required
                         value={line.item}
                         onChange={(e) => itemLine(index, e.target.value)}
                       >
-                        <option value="">Choose item</option>
+                        <option value="">{language === "ar" ? "اختر الصنف" : "Choose item"}</option>
                         {state?.items.map((i: Row) => (
                           <option key={i.id} value={i.id}>
                             {i.name} · {i.unit}
@@ -772,13 +851,23 @@ export default function Workspace() {
                         ))}
                       </select>
                     </td>
+                    <td>
+                      {(() => {
+                        const item = state?.items.find((candidate: Row) => candidate.id === line.item);
+                        const units = item ? [item.unit, ...(item.uomConversions || []).map((conversion: Row) => conversion.unit)] : [];
+                        return <select aria-label="Unit" value={line.unit || item?.unit || ""} disabled={!item}
+                          onChange={e => setValues(v => ({...v, lines: v.lines.map((current: Row, n: number) => n === index ? {...current, unit: e.target.value} : current)}))}>
+                          {units.map((unit: string) => <option key={unit} value={unit}>{unit}</option>)}
+                        </select>;
+                      })()}
+                    </td>
                     {["qty", "price", "discount", "taxRate"].map((k) => (
                       <td key={k}>
                         <input
                           aria-label={k}
                           type="number"
                           min={k === "qty" ? "0.000001" : "0"}
-                          step={k === "qty" ? "0.000001" : "0.01"}
+                          step={k === "qty" ? "0.000001" : k === "price" ? currencyStep(values.currency || state?.settings.currency || "AED") : "0.01"}
                           value={line[k] ?? ""}
                           onChange={(e) =>
                             setValues((v) => ({
@@ -799,6 +888,22 @@ export default function Workspace() {
                         />
                       </td>
                     ))}
+                    <td>
+                      <select aria-label="Tax treatment" value={line.taxTreatment || ""} onChange={e => setValues(v => ({...v, lines: v.lines.map((l: Row, n: number) => n === index ? {...l, taxTreatment: e.target.value || undefined} : l)}))}>
+                        <option value="">Review / unspecified</option>
+                        <option value="standard">Standard-rated</option>
+                        <option value="zero">Zero-rated</option>
+                        <option value="exempt">Exempt</option>
+                        <option value="out-of-scope">Out of scope</option>
+                      </select>
+                    </td>
+                    <td>
+                      <select aria-label="Tax profile" value={line.taxProfile || ""} onChange={e => { const profile = state?.taxProfiles.find((p: Row) => p.id === e.target.value); setValues(v => ({...v, lines: v.lines.map((l: Row, n: number) => n === index ? {...l, taxProfile: e.target.value || undefined, ...(profile ? {taxRate: profile.rate, taxTreatment: profile.treatment} : {})} : l)})); }}>
+                        <option value="">Manual / no profile</option>
+                        {(state?.taxProfiles || []).filter((profile: Row) => profile.active !== false).map((profile: Row) => <option key={profile.id} value={profile.id}>{profile.name} · {profile.treatment} · {profile.rate}%</option>)}
+                      </select>
+                    </td>
+                    <td><input aria-label="Input VAT recovery percentage" type="number" min="0" max="100" step="any" value={line.inputTaxRecoveryPercent ?? ""} onChange={e => setValues(v => ({...v, lines: v.lines.map((l: Row, n: number) => n === index ? {...l, inputTaxRecoveryPercent: e.target.value === "" ? undefined : Number(e.target.value)} : l)}))} /></td>
                     <td>
                       <select aria-label="Line bin" value={line.bin || ""} onChange={e => setValues(v => ({...v, lines: v.lines.map((l: Row, n: number) => n === index ? {...l, bin: e.target.value} : l)}))}>
                         <option value="">Unassigned / automatic pick</option>
@@ -843,7 +948,7 @@ export default function Workspace() {
             Add item line
           </button>
           <strong className="total">
-            Calculated total {money(total(values))}
+            {language==="ar"?"الإجمالي المحسوب":"Calculated total"} {money(total(values),values.currency)} {values.currency || state?.settings.currency}
           </strong>
           <p className="hint">
             Rates prefill from a valid agreement, last approved purchase, or
@@ -913,7 +1018,7 @@ export default function Workspace() {
       );
     return (
       <label key={key} className={field.type === "textarea" ? "full" : ""}>
-        {field.label}
+        {t(field.label)}
         {field.type === "checkbox" ? (
           <input
             type="checkbox"
@@ -927,7 +1032,7 @@ export default function Workspace() {
             value={val}
             onChange={(e) => selectField(key, e.target.value)}
           >
-            <option value="">Choose…</option>
+            <option value="">{language === "ar" ? "اختر…" : "Choose…"}</option>
             {(field.options || (field.source === "approvalUsers" ? users.filter(u => u.active) : key === "bankLedger" ? state?.ledgers.filter((l: Row) => l.active !== false && ["bank", "cash"].includes(l.type)) : state?.[field.source || ""]) || []).map(
               (r: Row | string) =>
                 typeof r === "string" ? (
@@ -937,7 +1042,7 @@ export default function Workspace() {
                 ) : (
                   <option key={r.id} value={r.id}>
                     {r.name || r.number || r.id}
-                    {r.status ? " · " + r.status : ""}
+                    {r.status ? " · " + t(r.status) : ""}
                   </option>
                 ),
             )}
@@ -968,78 +1073,97 @@ export default function Workspace() {
       </label>
     );
   }
-  if (loading) return <main className="loading">Loading LubriFlow…</main>;
+  if (loading && actor) return <main className="loading"><div role="status">
+    {loginArabic ? "جارٍ فتح مساحة العمل…" : "Opening your workspace…"}{" "}
+    <a href="/?retry=workspace">{loginArabic ? "إعادة التحميل" : "Reload"}</a>
+  </div></main>;
   if (actor && mfaRequired) return <main className="panel"><h1>Secure your company access</h1><p>Enable two-step verification to use your administrator or finance role.</p><AccountSecurity /><button onClick={() => refresh()}>Continue after setup</button><button onClick={async () => {await api('/auth/logout', {}); window.location.reload();}}>Sign out</button></main>;
   if (!actor)
     return (
-      <main className="login">
+      <main className="login" dir={language==="ar"?"rtl":"ltr"}>
         <div className="login-art">
           <span className="brand-mark">LF</span>
           <h1>
-            Control every
+            {loginArabic ? "تحكّم في كل" : "Control every"}
             <br />
-            purchase.
+            {loginArabic ? "عملية شراء." : "purchase."}
           </h1>
-          <p>From the first request to the final receipt.</p>
+          <p>{loginArabic ? "من أول طلب حتى الاستلام النهائي." : "From the first request to the final receipt."}</p>
           <div className="login-rule" />
-          <span>PROCUREMENT · INVENTORY · FINANCE</span>
+          <span>{loginArabic ? "المشتريات · المخزون · المالية" : "PROCUREMENT · INVENTORY · FINANCE"}</span>
         </div>
         <form
           className="login-card"
+          method="post"
           onSubmit={async (e) => {
             e.preventDefault();
+            if (!ready || busy) return;
+            refreshVersion.current += 1;
             const data = new FormData(e.currentTarget);
+            setMessage("");
             setBusy(true);
             try {
               await api("/auth/login", Object.fromEntries(data));
               setLoading(true);
               await refresh();
-              setMessage("");
             } catch (err) {
+              setLoading(false);
               setMessage((err as Error).message);
             } finally {
               setBusy(false);
             }
           }}
         >
-          <span className="eyebrow">LUBRIFLOW WORKSPACE</span>
-          <h2>Welcome back</h2>
-          <p>Sign in with your company account.</p>
-          {sso.enabled && <a className="primary" href="/api/auth/sso/login">Continue with company SSO</a>}
+          <button type="button" lang={loginArabic?"en":"ar"} onClick={()=>setLoginArabic(!loginArabic)}>{loginArabic?"English":"العربية"}</button>
+          <span className="eyebrow">{loginArabic?"مساحة عمل LubriFlow":"LUBRIFLOW WORKSPACE"}</span>
+          <h2>{loginArabic?"مرحباً بعودتك":"Welcome back"}</h2>
+          <p>{loginArabic?"سجّل الدخول بحساب الشركة.":"Sign in with your company account."}</p>
+          {sso.enabled && <a className="primary" href="/api/auth/sso/login">{loginArabic?"الدخول الموحد للشركة":"Continue with company SSO"}</a>}
           {sso.passwordEnabled && <>
           <label>
-            Email
-            <input name="email" type="email" autoComplete="username" required />
+            {t("Email")}
+            <input name="email" type="email" autoComplete="username" disabled={!ready} required />
           </label>
           <label>
-            Password
+            {loginArabic?"كلمة المرور":"Password"}
             <input
               name="password"
+              disabled={!ready}
               type="password"
               autoComplete="current-password"
               required
             />
           </label>
           <label>
-            Authenticator or recovery code (if enabled)
+            {loginArabic?"رمز المصادقة أو الاسترداد (اختياري)":"Authenticator or recovery code (optional)"}
             <input
               name="code"
+              type="password"
+              disabled={!ready}
               maxLength={100}
               autoComplete="one-time-code"
+              autoCapitalize="none"
+              placeholder={loginArabic ? "اتركه فارغاً عند الدخول لأول مرة" : "Leave blank for first sign-in"}
               spellCheck={false}
             />
+            <small>{loginArabic ? "مطلوب فقط إذا فعّلت المصادقة الثنائية مسبقاً. بعد الدخول، سيُطلب من المسؤول إعدادها." : "Only required if you already enabled two-step verification. New administrators set it up after signing in."}</small>
           </label>
-          <button className="primary" disabled={busy}>
-            {busy ? "Signing in…" : "Sign in"}
+          <button className="primary" disabled={busy || !ready}>
+            {loginArabic ? (busy?"جارٍ تسجيل الدخول…":"تسجيل الدخول") : (busy ? "Signing in…" : "Sign in")}
             <ArrowUpRight size={18} />
           </button>
           </>}
+          {!ready && <p role="status">
+            {loginArabic ? "جارٍ تجهيز تسجيل الدخول…" : "Preparing sign-in…"}{" "}
+            <a href="/?retry=signin">{loginArabic ? "إعادة التحميل" : "Reload sign-in"}</a>
+          </p>}
+          <noscript>Enable JavaScript and reload this page to sign in.</noscript>
           {message && (
             <p role="alert" className="error">
               {message}
             </p>
           )}
-          <small>Your administrator manages company access.</small>
+          <small>{loginArabic?"يدير المسؤول صلاحيات الوصول إلى الشركة.":"Your administrator manages company access."}</small>
         </form>
       </main>
     );
@@ -1066,6 +1190,30 @@ export default function Workspace() {
             {message}
           </p>
         )}
+        {portal?.invitations?.map((invite: Row) => (
+          <section className="panel" key={invite.id}>
+            <h2>Request for quotation · {invite.id}</h2>
+            <p>Respond by {invite.due}. Enter prices in {invite.currency} before tax. Payment terms are 30 days.</p>
+            <form onSubmit={e=>{
+              e.preventDefault();
+              const form = new FormData(e.currentTarget);
+              const prices = Object.fromEntries(invite.lines.map((l: Row)=>[l.item,form.get(l.item)]));
+              task(()=>api("/portal",{action:"quote",revision:portal.revision,requestId:crypto.randomUUID(),
+                data:{rfq:invite.id,prices,valid:form.get("valid"),leadDays:form.get("leadDays"),
+                      freight:form.get("freight"),note:form.get("note")}}));
+            }}>
+              {invite.lines.map((line: Row)=><label key={line.item}>
+                {line.name} · {line.qty} {line.unit} · Unit price
+                <input type="number" name={line.item} min="0.01" step="0.01" required/>
+              </label>)}
+              <label>Freight<input type="number" name="freight" min="0" step="0.01" defaultValue="0" required/></label>
+              <label>Lead time in days<input type="number" name="leadDays" min="0" max="3650" required/></label>
+              <label>Offer valid through<input type="date" name="valid" required/></label>
+              <label>Notes<input name="note"/></label>
+              <button disabled={busy}>Submit quotation</button>
+            </form>
+          </section>
+        ))}
         {portal?.orders.map((o: Row) => (
           <section className="panel" key={o.id}>
             <h2>
@@ -1182,8 +1330,9 @@ export default function Workspace() {
       </main>
     );
   const current = pages[page];
+  const shortcuts=tasks.filter(([key,,,roles])=>contexts[page]?.includes(key)&&roles.split(" ").includes(actor.role));
   return (
-    <div className="shell">
+    <div className="shell" dir={language === "ar" ? "rtl" : "ltr"}>
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">LF</span>
@@ -1205,41 +1354,38 @@ export default function Workspace() {
             sessionStorage.setItem('lubriflow-company', e.target.value);
             window.location.reload();
           }}>{companies.map(company => <option key={company.id} value={company.id}>{company.name} · {company.role}</option>)}</select></label>}
-          {Object.entries(pages)
-            .filter(
-              ([k]) =>
-                k === "procurementInsights" ? ["admin", "buyer", "approver", "finance"].includes(actor.role) : !["books", "automation"].includes(k) ||
-                can(actor, k === "books" ? "journal" : "settings"),
-            )
-            .map(([key, p]) => (
-              <button
-                key={key}
-                className={page === key ? "active" : ""}
-                onClick={() => {
-                  setPage(key);
-                  setSearch("");
-                }}
-              >
-                {icon(key)}
-                {p.title}
-                <ChevronRight size={13} />
-              </button>
-            ))}
+          <input className="lf-filter" placeholder={language==="ar"?"البحث في القائمة":"Find a module…"} aria-label="Find a module" value={navSearch} onChange={e=>filterNav(e.target.value)}/>
+          {sections.map(([en,ar,...keys])=>{
+            const links=keys.filter(k=>pages[k]&&visiblePage(k,actor.role,state.settings.modules)&&
+             (pages[k].title+" "+pageTitle(k,pages[k].title)).toLowerCase().includes(navSearch.trim().toLowerCase()));
+            if(!links.length)return null;
+            return <div key={en} className="lf-navgroup"><small>{language==="ar"?ar:en}</small>
+             {links.map(key=>{
+               const Icon=icons[key]||ClipboardList;
+               const title=pageTitle(key,pages[key].title);
+               return <button key={key} title={title} aria-label={title} aria-current={page===key?"page":undefined} className={page===key?"active":""} onClick={()=>navigate(key)}>
+               <Icon size={16}/>{title}<ChevronRight size={12}/></button>
+             })}</div>
+          })}
         </nav>
         <div className="sidebar-bottom">
           <span className="status-dot" />{" "}
-          {state.settings.mode === "automatic"
-            ? "Automation enabled"
-            : "Manual processing"}
+          {state.settings.automationPaused?"Automation paused":state.settings.mode==="automatic"?"Automation enabled":"Review before saving"}
           <small>Policy controls apply to every entry</small>
         </div>
       </aside>
       <div className="main">
         <header className="topbar">
           <div className="breadcrumb">
-            Workspace <ChevronRight size={13} /> {current.title}
+            {language === "ar" ? "مساحة العمل" : "Workspace"} <ChevronRight size={13} /> {pageTitle(page, current.title)}
           </div>
           <div className="top-actions">
+            <AssistPanel scope={actor.id+":"+selectedCompany} launch={launch} can={a=>can(actor,a)} page={page} title={pageTitle} navigate={navigate} detail={setDetail} create={prepareForm} key={actor.id + ":" + selectedCompany} api={api} refresh={refresh} role={actor.role} state={state} ar={language === "ar"} reviewInvoice={fields => open("invoice", {
+              number: fields.InvoiceId?.value ?? "", amount: fields.InvoiceTotal?.value ?? "",
+              supplierDate: fields.InvoiceDate?.value ?? "", due: fields.DueDate?.value ?? "",
+            })} />
+            {actor.role === "admin" && <label className="locale-select">{language === "ar" ? "اللغة" : "Language"}<select value={language} disabled={busy}
+              onChange={e => command("settings", {language: e.target.value})}><option value="en">English</option><option value="ar">العربية</option></select></label>}
             <button
               className="icon-button"
               title="Refresh · F5"
@@ -1257,8 +1403,7 @@ export default function Workspace() {
               onClick={() =>
                 task(async () => {
                   await api("/auth/logout", {});
-                  setActor(null);
-                  setState(null);
+                  window.location.reload();
                 })
               }
             >
@@ -1267,19 +1412,23 @@ export default function Workspace() {
           </div>
         </header>
         <main className="content">
-          <div className="page-heading">
+          {page!=="overview"&&<div className="page-heading">
             <div>
-              <span className="eyebrow">{localDate()} · COMPANY WORKSPACE</span>
-              <h1>{current.title}</h1>
+              <span className="eyebrow">{localDate()} · {language === "ar" ? "مساحة عمل الشركة" : "COMPANY WORKSPACE"}</span>
+              <h1>{pageTitle(page, current.title)}</h1>
               <p>{current.sub}</p>
             </div>
             {current.create && can(actor, current.create) && (
               <button className="primary" onClick={() => open(current.create!)}>
                 <Plus size={17} />
-                New {labels[current.create]}
+                {language === "ar" ? "إنشاء " : "New "}{t(labels[current.create])}
               </button>
             )}
-          </div>
+          </div>}
+          {page!=="overview"&&<div className="lf-strip">
+             <button onClick={()=>assist({query:shortcuts.length?"":current.title})}><Sparkles size={15}/>{language==="ar"?"مساعدة":"Work with assistant"}</button>
+             {shortcuts.map(([key,en,ar])=><button key={key} onClick={()=>assist({task:key})}>{language==="ar"?ar:en}</button>)}
+          </div>}
           {page === "bankStatements" && can(actor, "bankStatementImport") && <section className="panel row-actions">
             <button disabled={busy} onClick={() => open("bankStatementImport", {bankLedger: "LED-BANK", statementCurrency: state.settings.currency, openingBalance: ""})}>Import statement CSV</button>
             <button onClick={() => setPage("books")}>Review suggested payment matches in Financial books</button>
@@ -1304,101 +1453,7 @@ export default function Workspace() {
               </button>
             </div>
           )}
-          {page === "overview" && (
-            <>
-              <div className="stats">
-                {[
-                  [
-                    "Open commitments",
-                    money(
-                      state.orders
-                        .filter(
-                          (o: Row) =>
-                            !["Closed", "Cancelled"].includes(o.status),
-                        )
-                        .reduce((n: number, o: Row) => n + total(o), 0),
-                    ),
-                  ],
-                  [
-                    "Awaiting approval",
-                    state.orders.filter(
-                      (o: Row) => o.status === "Pending approval",
-                    ).length,
-                  ],
-                  [
-                    "Inspection holds",
-                    state.receipts.filter(
-                      (r: Row) => ["Inspection hold", "Quality hold"].includes(r.status),
-                    ).length,
-                  ],
-                  [
-                    "Invoice exceptions",
-                    state.invoices.filter((i: Row) => i.status === "Exception")
-                      .length,
-                  ],
-                ].map(([label, value]) => (
-                  <section key={label} className="stat">
-                    <small>{label}</small>
-                    <strong>{value}</strong>
-                    <span>Current workspace</span>
-                  </section>
-                ))}
-              </div>
-              <section className="panel">
-                <div className="section-heading">
-                  <h2>Work requiring attention</h2>
-                  <ShieldCheck size={20} />
-                </div>
-                {rowsTable(
-                  "orders",
-                  state.orders
-                    .filter(
-                      (o: Row) =>
-                        o.status === "Pending approval" ||
-                        (!["Closed", "Cancelled", "Received"].includes(
-                          o.status,
-                        ) &&
-                          o.due < localDate()),
-                    )
-                    .slice(0, 10),
-                )}
-              </section>
-              <div className="two-column">
-                <section className="panel">
-                  <h2>Quick entry</h2>
-                  <div className="quick-grid">
-                    {["requisition", "order", "receipt", "invoice"]
-                      .filter((a) => can(actor, a))
-                      .map((a) => (
-                        <button key={a} onClick={() => open(a)}>
-                          <Plus size={18} />
-                          {labels[a]}
-                        </button>
-                      ))}
-                  </div>
-                </section>
-                <section className="panel">
-                  <h2>Replenishment watch</h2>
-                  {state.items
-                    .filter((i: Row) => i.stock < i.reorder)
-                    .map((i: Row) => (
-                      <div className="list-row" key={i.id}>
-                        <div>
-                          {i.name}
-                          <small>
-                            {i.stock} {i.unit} on hand · reorder at {i.reorder}
-                          </small>
-                        </div>
-                        <span className="badge danger">Low stock</span>
-                      </div>
-                    ))}
-                  {!state.items.some((i: Row) => i.stock < i.reorder) && (
-                    <p className="muted">No items below their reorder point.</p>
-                  )}
-                </section>
-              </div>
-            </>
-          )}
+          {page==="overview" && <Overview state={state} role={actor.role} ar={language==="ar"} assist={assist} go={navigate} create={open} can={key=>can(actor,key)} detail={setDetail}/>}
           {current.collection && (
             <section className="panel">
               <div className="section-heading">
@@ -1473,11 +1528,55 @@ export default function Workspace() {
                 <button onClick={() => open("asset")}>Capitalise asset</button>
                 <button onClick={() => open("depreciate")}>Depreciation</button>
                 <button onClick={() => open("taxWorkpaper")}>Tax workpaper</button>
+                {state.settings.country === "AE" && ["admin", "finance"].includes(actor.role) && <button onClick={() => task(async () => setUaeVatRecon(await api(`/uae-vat/reconciliation?start=${encodeURIComponent(period.start)}&end=${encodeURIComponent(period.end)}`)))}>UAE VAT reconciliation</button>}
+                {state.settings.country === "AE" && ["admin", "finance"].includes(actor.role) && <button onClick={() => task(async () => setUaeCompliance({corporateTax: await api(`/uae-compliance/corporate-tax-foundation?start=${encodeURIComponent(period.start)}&end=${encodeURIComponent(period.end)}`), einvoice: await api('/uae-compliance/einvoice-readiness')}))}>UAE readiness checks</button>}
                 <button onClick={() => open("closePeriod")}>Close period</button>
               </div>
               {finance && (
                 <>
-                  <AccountingWorkbench state={state} finance={finance} busy={busy} submit={(a,d)=>command(a,d,false)} />
+                  <section className="panel">
+                    <h2>{language==="ar"?"تصدير التقارير":"Export reports"}</h2>
+                    <p>{period.start} – {period.end} · {state.settings.currency}</p>
+                    {([["trial","Trial balance","ميزان المراجعة"],["ledgerDrilldown","General ledger","دفتر الأستاذ"],["ageing","Invoice ageing","أعمار الفواتير"],["reconciliation","Control balances","أرصدة الحسابات الرقابية"],["budgetPerformance","Budget performance","أداء الموازنة"],["cashFlow","Cash movements","الحركات النقدية"]] as const).map(([id,en,ar])=>{
+                      const rows=id==="cashFlow"?finance.reports.cashFlow.entries:finance.reports[id];
+                      return <button key={id} disabled={!rows.length} onClick={()=>downloadCSV(id+"-"+period.start+"-"+period.end,rows)}>{language==="ar"?ar:en} CSV</button>
+                    })}
+                  </section>
+                  <AccountingWorkbench key={financeStart?.stamp} initial={financeStart} state={state} finance={finance} busy={busy} submit={(a,d)=>command(a,d,false)} />
+                  {uaeVatRecon && <section className="panel">
+                    <h2>{language === "ar" ? "تسوية ضريبة القيمة المضافة" : "UAE VAT reconciliation"}</h2>
+                    <div className="table-wrap"><table><thead><tr>
+                      {(language === "ar" ? ["الحساب", "دفتر الأستاذ", "سجل الضريبة", "الفرق"] : ["Account", "Ledger", "VAT register", "Difference"]).map(label => <th key={label}>{label}</th>)}
+                    </tr></thead><tbody>
+                      {uaeVatRecon.ledgerControls?.map((r: Row) => <tr key={r.account}>
+                        <td>{language === "ar" ? (r.account === "Input tax" ? "ضريبة المدخلات" : "ضريبة المخرجات") : r.account}</td>
+                        <td>{money(r.ledger)}</td><td>{money(r.register)}</td><td>{money(r.difference)}</td>
+                      </tr>)}
+                    </tbody></table></div>
+                    <p>{uaeVatRecon.status} · {uaeVatRecon.start} to {uaeVatRecon.end} · AED</p>
+                    <div className="stats">
+                      <section className="stat"><small>Output VAT</small><strong>{money(uaeVatRecon.reconciliation.outputVat)}</strong></section>
+                      <section className="stat"><small>Recorded input VAT</small><strong>{money(uaeVatRecon.reconciliation.inputVatRecorded)}</strong></section>
+                      <section className="stat"><small>Input VAT marked recoverable</small><strong>{money(uaeVatRecon.reconciliation.recoverableInputVat)}</strong></section>
+                      <section className="stat"><small>Net after recorded recovery</small><strong>{money(uaeVatRecon.reconciliation.netVatAfterRecordedRecovery)}</strong></section>
+                      <section className="stat"><small>Items requiring review</small><strong>{uaeVatRecon.reviewIssues.length}</strong></section>
+                    </div>
+                    {uaeVatRecon.reviewIssues.length > 0 && <div className="warning">Review required: {uaeVatRecon.reviewIssues.map((issue: Row) => `${issue.id}: ${issue.issue}`).join(" · ")}</div>}
+                    <p>This is an internal reconciliation draft. It is not a filed UAE VAT return and does not decide input-tax recovery.</p>
+                  </section>}
+                  {uaeCompliance && <section className="panel">
+                    <h2>UAE accounting-data readiness</h2>
+                    <p>Corporate tax: {uaeCompliance.corporateTax.status}</p>
+                    <div className="stats">
+                      <section className="stat"><small>Accounting profit before tax</small><strong>{money(uaeCompliance.corporateTax.accountingProfitBeforeTax)}</strong></section>
+                      <section className="stat"><small>Unreviewed accounting basis</small><strong>{money(uaeCompliance.corporateTax.unreviewedTaxableIncomeBasis)}</strong></section>
+                      <section className="stat"><small>E-invoice records checked</small><strong>{uaeCompliance.einvoice.invoicesChecked}</strong></section>
+                      <section className="stat"><small>E-invoice data issues</small><strong>{uaeCompliance.einvoice.issues.length}</strong></section>
+                    </div>
+                    <p>{uaeCompliance.einvoice.status}</p>
+                    {uaeCompliance.einvoice.issues.length > 0 && <div className="warning">Review required: {uaeCompliance.einvoice.issues.map((issue: Row) => `${issue.scope}: ${issue.issue}`).join(" · ")}</div>}
+                    <p>These checks prepare accounting data only. They do not calculate or file Corporate Tax, transmit e-invoices, or certify legal compliance.</p>
+                  </section>}
                   <div className="stats">
                     {Object.entries(finance.reports.profitAndLoss).map(
                       ([key, val]) => (
@@ -1606,18 +1705,24 @@ export default function Workspace() {
               <section className="panel">
                 <div className="section-heading">
                   <h2>Workflow runner</h2>
-                  <button
-                    className="primary"
-                    disabled={busy || state.settings.mode !== "automatic"}
-                    onClick={() =>
-                      task(async () => {
-                        await api("/automation", {});
-                        setRuns(await api("/automation"));
-                      })
-                    }
-                  >
-                    Queue automation run
-                  </button>
+                  <div className="button-row">
+                    <button disabled={busy} onClick={() => task(async () => setAutomationPreview(await api("/automation/preview")))}>Simulate current policy</button>
+                    <button disabled={busy} onClick={() => command("settings", {automationPaused: !state.settings.automationPaused})}>
+                      {state.settings.automationPaused ? "Resume automation" : "Emergency pause"}
+                    </button>
+                    <button
+                      className="primary"
+                      disabled={busy || state.settings.mode !== "automatic" || state.settings.automationPaused}
+                      onClick={() =>
+                        task(async () => {
+                          await api("/automation", {});
+                          setRuns(await api("/automation"));
+                        })
+                      }
+                    >
+                      Queue automation run
+                    </button>
+                  </div>
                 </div>
                 <p>
                   Runs execute the saved replenishment, conversion, approval and
@@ -1628,6 +1733,7 @@ export default function Workspace() {
                   <span>Processing mode</span>
                   <strong>{state.settings.mode}</strong>
                 </div>
+                <div className="list-row"><span>Emergency kill switch</span><span className="badge">{state.settings.automationPaused ? "Paused" : "Ready"}</span></div>
                 {["autoReorder", "autoPO", "autoApprove", "autoMatch"].map(
                   (k) => (
                     <div key={k} className="list-row">
@@ -1642,6 +1748,9 @@ export default function Workspace() {
                   The background worker must be running for queued and scheduled
                   work. Automatic cycles run every five minutes.
                 </p>
+                {automationPreview && <div className="notice"><strong>Simulation: </strong>{automationPreview.reason}<br />
+                  {automationPreview.commands?.length ? <ul>{automationPreview.commands.map((r: Row, i: number) => <li key={i}>{r.action} · {JSON.stringify(r.data)}</li>)}</ul> : <span>No actions are currently proposed.</span>}
+                </div>}
               </section>
               <section className="panel">
                 <div className="section-heading">
@@ -1674,6 +1783,20 @@ export default function Workspace() {
                   <p className="muted">No automation runs yet.</p>
                 )}
               </section>
+              <section className="panel">
+                <h2>Automation exception queue</h2>
+                <p>Automation never retries a failed business action blindly. Assign and resolve each exception after reviewing the source document.</p>
+                {!state.automationExceptions?.length && <p className="muted">No recorded automation exceptions.</p>}
+                {state.automationExceptions?.map((item: Row) => <div className="run" key={item.id}>
+                  <strong>{item.status}</strong><small>{item.action} · {item.id}</small>
+                  <p>{item.reason}</p><p className="hint">Owner: {item.assignedTo || "Unassigned"}</p>
+                  {item.status === "Open" && actor.role === "admin" && <div className="row-actions">
+                    <button disabled={busy} onClick={() => open("assignAutomationException", {id: item.id, assignedTo: item.assignedTo || ""})}>Assign</button>
+                    <button disabled={busy} onClick={() => open("resolveAutomationException", {id: item.id, resolution: ""})}>Resolve</button>
+                  </div>}
+                  {item.status === "Resolved" && <p className="hint">Resolved by {item.resolvedBy}: {item.resolution}</p>}
+                </div>)}
+              </section>
             </>
           )}
           {page === "documents" && (
@@ -1697,6 +1820,7 @@ export default function Workspace() {
                         disabled={
                           busy ||
                           !ocr?.configured ||
+                          (!d.ocr && (!state.settings.aiProcessingConsent || state.settings.automationPaused)) ||
                           [
                             "Starting",
                             "Failed / outcome unknown",
@@ -1726,6 +1850,7 @@ export default function Workspace() {
                 <section className="panel">
                   <h2>Invoice extraction review</h2>
                   <p>
+                    {!state.settings.aiProcessingConsent && <p className="warning">{language === "ar" ? "يلزم إذن مسؤول الشركة لإرسال الفواتير إلى مزود الاستخراج." : "An administrator must enable external invoice extraction in Company & controls."}</p>}
                     {ocr?.configured
                       ? "Extraction sends the chosen document to your configured Azure resource. Review the results before voucher entry."
                       : "OCR is not connected. Ask your administrator to configure the provider credentials."}
@@ -1777,8 +1902,7 @@ export default function Workspace() {
                     );
                     task(async () => {
                       await api("/auth/password", data);
-                      setActor(null);
-                      setState(null);
+                      window.location.reload();
                     });
                   }}
                 >
@@ -1807,6 +1931,7 @@ export default function Workspace() {
                       Authenticator or recovery code (if enabled)
                       <input
                         name="code"
+                        type="password"
                         maxLength={100}
                         autoComplete="one-time-code"
                         spellCheck={false}
@@ -1820,6 +1945,11 @@ export default function Workspace() {
               </section>
               <section className="panel">
                 <h2>Company and policy</h2>
+                {actor.role === "admin" && <label className="check-label">
+                  <input type="checkbox" checked={!!state.settings.aiProcessingConsent} disabled={busy}
+                    onChange={e => command("settings", {aiProcessingConsent: e.target.checked})} />
+                  {language === "ar" ? "السماح بإرسال الفواتير المحددة إلى خدمة Azure لاستخراج البيانات" : "Allow selected invoices to be sent to the configured Azure extraction service"}
+                </label>}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -1945,7 +2075,7 @@ export default function Workspace() {
                   )}
                 </form>
               </section>
-              {actor.role === "admin" && <section className="panel">
+              {["admin", "finance"].includes(actor.role) && <section className="panel">
                 <h2>Sensitive finance and tax settings</h2>
                 <p>These settings require a request and approval by a different administrator or finance reviewer.</p>
                 <form onSubmit={e => {e.preventDefault(); const d = Object.fromEntries(new FormData(e.currentTarget)); command('requestSettingsChange', {changes: {taxId: d.taxId, country: d.country, currency: d.currency, taxRegime: d.taxRegime, defaultTax: Number(d.defaultTax), lockedThrough: d.lockedThrough}, reason: d.reason});}}>
@@ -2116,6 +2246,8 @@ export default function Workspace() {
                     </form>
                   </section>
                   <DataTools
+                    key={selectedCompany}
+                    ar={language === "ar"}
                     revision={revision}
                     company={state.settings.company}
                     task={task}
@@ -2141,12 +2273,14 @@ export default function Workspace() {
             className="dialog"
             role="dialog"
             aria-modal="true"
-            aria-label={labels[modal.action] || modal.action}
+            aria-label={t(labels[modal.action] || modal.action)}
+            ref={voucherDialogRef}
+            tabIndex={-1}
           >
             <header>
               <div>
-                <span className="eyebrow">VOUCHER ENTRY</span>
-                <h2>{labels[modal.action] || modal.action}</h2>
+                <span className="eyebrow">{language === "ar" ? "إدخال سند" : "VOUCHER ENTRY"}</span>
+                <h2>{t(labels[modal.action] || modal.action)}</h2>
               </div>
               <button aria-label="Close" onClick={() => setModal(null)}>
                 <X />
@@ -2193,6 +2327,9 @@ export default function Workspace() {
                   if (values.collection === "approvalPolicies") {
                     return ["collection", "name", "description", "active", ...approvalFields].includes(f.key);
                   }
+                  if (values.collection === "taxProfiles") {
+                    return ["collection", "name", "rate", "treatment", "effectiveFrom", "effectiveTo", "jurisdiction", "active"].includes(f.key);
+                  }
                   return !approvalFields.includes(f.key);
                 }).map(field)}
               </div>
@@ -2223,14 +2360,14 @@ export default function Workspace() {
                       })
                     }
                   >
-                    Save draft
+                    {language === "ar"?"حفظ المسودة":"Save draft"}
                   </button>
                 )}
                 <button type="button" onClick={() => setModal(null)}>
-                  Cancel
+                  {t("Cancel")}
                 </button>
                 <button className="primary" disabled={busy || (modal.action === "bankStatementImport" && !values.previewHash)}>
-                  {busy ? "Saving…" : "Save voucher"}
+                  {language === "ar" ? (busy?"جارٍ الحفظ…":"حفظ السند") : (busy ? "Saving…" : "Save voucher")}
                 </button>
               </footer>
             </form>
@@ -2244,6 +2381,8 @@ export default function Workspace() {
             role="dialog"
             aria-modal="true"
             aria-label="Record details"
+            ref={detailDialogRef}
+            tabIndex={-1}
           >
             <header>
               <h2>{detail.name || detail.number || detail.id}</h2>
@@ -2412,6 +2551,11 @@ export default function Workspace() {
                   Print purchase order
                 </button>
               )}
+              {["salesInvoices", "customerCredits", "invoices", "credits"].includes(detail._collection) && (
+                <button onClick={() => printTaxDocument(detail, detail._collection, state)}>
+                  Print tax document
+                </button>
+              )}
               {actions(detail._collection, detail)}
             </footer>
           </section>
@@ -2444,7 +2588,7 @@ function downloadCSV(name: string, rows: Row[]) {
   ];
   const cell = (v: unknown) => {
     let str = String(v ?? "");
-    if (/^[=+@\-\t\r]/.test(str)) str = "'" + str;
+    if (typeof v==="string" && /^\s*[=+@\-]|^[\t\r\n]/.test(str)) str = "'" + str;
     return '"' + str.replaceAll('"', '""') + '"';
   };
   download(
@@ -2457,55 +2601,55 @@ function downloadCSV(name: string, rows: Row[]) {
   );
 }
 function printOrder(order: Row, state: Row) {
+  printTaxDocument(order,"orders",state);
+}
+function printTaxDocument(document: Row, collection: string, state: Row) {
   const w = window.open("", "_blank");
   if (!w) return;
-  const escape = (value: unknown) =>
-    String(value ?? "")
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;");
-  w.document.write(
-    "<!doctype html><html><head><title>Purchase order</title><style>body{font:14px Arial;padding:40px}table{border-collapse:collapse;width:100%}td,th{padding:12px;border-bottom:1px solid #ddd;text-align:left}</style></head><body><h1>" +
-      escape(state.settings.company) +
-      "</h1><h2>Purchase order " +
-      escape(order.id) +
-      "</h2><p>Supplier: " +
-      escape(state.suppliers.find((v: Row) => v.id === order.supplier)?.name) +
-      "</p><p>Delivery: " +
-      escape(order.due) +
-      " · " +
-      escape(order.deliveryAddress) +
-      "</p><table><tr><th>Item</th><th>Quantity</th><th>Price</th></tr>" +
-      order.lines
-        .map(
-          (l: Row) =>
-            "<tr><td>" +
-            escape(state.items.find((i: Row) => i.id === l.item)?.name) +
-            "</td><td>" +
-            escape(l.qty) +
-            "</td><td>" +
-            escape(money(l.price)) +
-            "</td></tr>",
-        )
-        .join("") +
-      "</table><h3>Total: " +
-      escape(money(total(order))) +
-      "</h3><p>" +
-      escape(order.paymentTerms) +
-      "</p><p>" +
-      escape(order.note) +
-      "</p></body></html>",
-  );
+  w.opener=null;
+  const escape = (value: unknown) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  const ar=state.settings.language==="ar";
+  const tr=(en:string,arabic:string)=>ar?arabic:en;
+  const order=collection==="orders";
+  const outgoing = ["salesInvoices", "customerCredits"].includes(collection);
+  const credit = ["customerCredits", "credits"].includes(collection);
+  const party = outgoing ? state.customers.find((row: Row) => row.id === document.customer) : state.suppliers.find((row: Row) => row.id === document.supplier);
+  const currency=document.currency||state.settings.currency;
+  const v=voucher({...document,currency});
+  const fmt=(n:number)=>escape(money(n,currency));
+  const title=order?tr("Purchase order","أمر الشراء"):credit?tr("Tax credit note","إشعار دائن ضريبي"):tr("Tax invoice","فاتورة ضريبية");
+  const cells=(tag:string,items:string[])=>"<tr>"+items.map(i=>"<"+tag+">"+i+"</"+tag+">").join("")+"</tr>";
+  const lines=(document.lines||[]).map((l:Row,i:number)=>cells("td",[
+    escape(state.items.find((item:Row)=>item.id===l.item)?.name||l.item),escape(l.qty),fmt(l.price),escape(l.discount||0)+"%",
+    escape(l.taxTreatment||tr("Review required","يلزم التحقق")),escape(l.taxRate??document.tax??0)+"%",fmt(v.netLines[i])
+  ])).join("");
+  const trn=(entity?:Row)=>escape(entity?.address)+"<br>TRN "+escape(entity?.taxId||tr("Not recorded","غير مسجّل"));
+  const recorded=document.amount??v.total;
+  const warning=Number(recorded)!==v.total?tr("Recorded amount differs from calculated lines. Review before use.","يختلف المبلغ المسجل عن مجموع البنود. راجع المستند قبل استخدامه."):"";
+  w.document.write([
+    '<!doctype html><html lang="'+(ar?'ar':'en')+'" dir="'+(ar?'rtl':'ltr')+'"><head><title>'+title+'</title>',
+    '<style>body{font:14px Arial;padding:32px;color:#231e29}table{border-collapse:collapse;width:100%;margin-block:16px}td,th{padding:9px;text-align:start;border-bottom:1px solid #ddd}strong{color:#952d21}tr{break-inside:avoid}</style></head><body>',
+    "<h1>"+escape(state.settings.company)+"</h1>",trn(state.settings),
+    "<h2>"+title+" · "+escape(document.number||document.id)+"</h2>",escape(document.date)+" · "+escape(currency),
+    "<h3>"+(outgoing?tr("Customer","العميل"):tr("Supplier","المورد"))+" · "+escape(party?.name||document.customer||document.supplier)+"</h3>",trn(party),
+    order?"<p>"+tr("Delivery","التسليم")+" · "+escape(document.due)+" · "+escape(document.deliveryAddress)+"</p>":"",
+    "<table>"+cells("th",ar?["الصنف أو الخدمة","الكمية","السعر","الخصم","المعاملة الضريبية","الضريبة","الصافي"]:["Item / service","Quantity","Price","Discount","Tax treatment","Tax rate","Net"])+lines+"</table>",
+    "<table>"+cells("td",[tr("Net amount","المبلغ الصافي"),fmt(v.subtotal)])+cells("td",[tr("VAT / tax","الضريبة"),fmt(v.tax)])+
+    cells("td",[tr("Freight","الشحن"),fmt(v.freight)])+cells("th",[tr("Total","الإجمالي"),fmt(recorded)])+"</table>",
+    "<strong>"+warning+"</strong><p>"+escape(document.paymentTerms)+"</p><p>"+escape(document.note)+"</p>",
+    order?"":tr("Tax treatment and statutory validity require qualified review.","تتطلب المعاملة الضريبية وصحة المستند مراجعة مختص."),
+    "</body></html>"
+  ].join(""));
   w.document.close();
-  w.focus();
-  w.print();
+  if(order){w.focus();w.print();}
 }
 function DataTools({
+  ar,
   revision,
   company,
   task,
 }: {
+  ar: boolean;
   revision: number;
   company: string;
   task: (fn: () => Promise<unknown>) => Promise<void>;
@@ -2517,6 +2661,15 @@ function DataTools({
   const [kind, setKind] = useState("supplier"),
     [csv, setCsv] = useState(""),
     [checked, setChecked] = useState(false);
+  const [batch, setBatch] = useState<Row | null>(null);
+  const templates: Record<string,string> = {
+    journal: "reference,date,reason,account,debit,credit",
+    invoice: "side,party,reference,date,due,account,amount,taxAmount,gross,reason",
+    settlement: "reference,date,side,party,invoice,bankLedger,amount,total",
+    movement: "reference,date,item,qty,fromWarehouse,toWarehouse,bin,toBin,lot,serial,amount,reason",
+  };
+  const template = templates[kind];
+  const historical = Boolean(template);
   function parseCSV(input: string) {
     const rows: string[][] = [];
     let row: string[] = [],
@@ -2543,13 +2696,14 @@ function DataTools({
     if (quoted) throw Error("Unclosed CSV quote.");
     row.push(cell);
     if (row.some(Boolean)) rows.push(row);
-    const keys = rows.shift() || [];
+    const keys = (rows.shift() || []).map(key => key.trim());
     if (
       new Set(keys).size !== keys.length ||
-      !keys.includes("name") ||
+      (historical ? !template.split(",").every(key => keys.includes(key)) : !keys.includes("name")) ||
       keys.some((k) => ["__proto__", "constructor", "prototype"].includes(k))
     )
-      throw Error("Use unique safe headers including name.");
+      throw Error("Use the headers from the CSV template.");
+    if (rows.some(row => row.length !== keys.length)) throw Error("CSV row length differs from header.");
     return rows.map((row) =>
       Object.fromEntries(keys.map((key, i) => [key.trim(), row[i] || ""])),
     );
@@ -2557,38 +2711,52 @@ function DataTools({
   return (
     <>
       <section className="panel">
-        <h2>Master data import</h2>
+        <h2>{ar ? "استيراد البيانات والفواتير" : "Import records and invoices"}</h2>
         <select
           aria-label="Import type"
           value={kind}
           onChange={(e) => {
             setKind(e.target.value);
+            setBatch(null);
+            setCsv("");
             setChecked(false);
           }}
         >
-          <option value="supplier">Suppliers</option>
-          <option value="item">Items</option>
+          <option value="supplier">{ar ? "الموردون" : "Suppliers"}</option>
+          <option value="item">{ar ? "الأصناف" : "Items"}</option>
+          <option value="settlement">{ar ? "المدفوعات والمقبوضات السابقة" : "Historical payments and receipts"}</option>
+          <option value="movement">{ar ? "تحويلات وصرف المخزون السابقة" : "Historical stock transfers and issues"}</option>
+          <option value="invoice">{ar ? "فواتير الخدمات المفتوحة بالدرهم" : "Open service invoices in AED"}</option>
+          <option value="journal">{ar ? "قيود افتتاحية وتاريخية بالدرهم" : "Opening and historical journals in AED"}</option>
         </select>
+        {kind === "invoice" && <p>{ar ? "استخدم معرف الطرف والحساب. راجع القيود قبل ترحيل الفواتير غير المسددة." : "Import up to 100 unpaid service invoices. Use supplier or customer for side, existing party and ledger IDs, ISO dates, net amount, tax and gross in AED. Confirming posts the invoices and journals."}</p>}
+        {kind === "journal" && <p>{ar ? "اجمع سطور كل قيد تحت مرجع وتاريخ وبيان واحد. يجب تساوي المدين والدائن." : "Use the same reference, date and narration for each voucher’s lines. Debits and credits must balance per voucher. Use linked workflows for payables, receivables and stock."}</p>}
+        {kind === "settlement" && <p>{ar ? "سجل دفعات سابقة فقط. استخدم معرف الفاتورة والطرف والحساب. كرر مرجع الدفعة وإجماليها لكل تخصيص. لن يتم إرسال أموال." : "Record completed payments only. No money will be sent. Use supplier or customer, party ID, invoice ID and bank ledger ID. Repeat the payment reference and total on each allocation. Use AED and YYYY-MM-DD dates. Up to 100 rows."}</p>}
+        {kind === "movement" && <p>{ar ? "استخدم معرف الصنف والمستودع والقيمة الإجمالية بالتكلفة. اترك المستودع الهدف فارغاً للصرف فقط. رتب الحركات زمنياً." : "Use item and warehouse IDs, YYYY-MM-DD dates in order and the total AED cost of each movement. Leave toWarehouse empty only for an issue. Blank source bin allows automatic selection. Up to 100 rows."}</p>}
         <button
           onClick={() =>
             download(
-              "template.csv",
-              kind === "supplier"
+              kind + "-template.csv",
+              historical ? template + "\n" : kind === "supplier"
                 ? "name,email,terms,creditDays,leadDays\n"
                 : "name,sku,unit,supplier,price,stock,reorder,target,inspectionRequired\n",
               "text/csv",
             )
           }
         >
-          Download CSV template
+          {ar ? "تنزيل نموذج CSV" : "Download CSV template"}
         </button>
         <label>
-          CSV file
+          {ar ? "ملف CSV" : "CSV file"}
           <input
             type="file"
             accept=".csv,text/csv"
+            key={kind}
             onChange={async (e) => {
               const f = e.target.files?.[0];
+              setBatch(null);
+              setChecked(false);
+              setCsv("");
               if (f && f.size <= 1_000_000) {
                 setCsv(await f.text());
                 setChecked(false);
@@ -2596,7 +2764,34 @@ function DataTools({
             }}
           />
         </label>
-        <button
+        {historical ? <>
+          <button disabled={!csv} onClick={() => task(async () => {
+            setBatch(null);
+            setBatch(await api("/assist/" + kind + "-import", {revision, rows: parseCSV(csv)}));
+          })}>{ar ? "معاينة القيود" : kind === "journal" ? "Preview journals" : kind === "settlement" ? "Preview settlements" : kind === "movement" ? "Preview stock movements" : "Preview invoice postings"}</button>
+          {batch && batch.revision === revision && <>
+            {batch.steps.map(({effects: [bill]}: Row) => <article key={bill.id}>
+              {kind === "movement" ? <>
+                <strong>{bill.reference} · {bill.date} · {bill.item} · {money(bill.amount)} AED</strong>
+                <p>{bill.reason}</p>
+                {bill.movements.map((m:Row)=><p key={m.id}>{m.warehouse} · {m.qty} · {m.allocations.map((a:Row)=>[a.position,a.bin,a.lot,a.serial].filter(Boolean).join(" / ")).join(", ")}</p>)}
+              </> : kind === "settlement" ? <>
+                <strong>{bill.reference} · {bill.date} · {bill.party} · {bill.bankLedger} · {money(bill.amount)} AED</strong>
+                <p>{bill.side === "supplier" ? (ar ? "دفعة مورد" : "Supplier payment") : (ar ? "مقبوضات عميل" : "Customer receipt")}</p>
+                {bill.allocations.map((a:Row)=><p key={a.invoice}>{a.invoice} · {money(a.amount)} AED</p>)}
+              </> : kind === "journal" ? <strong>{bill.reference} · {bill.date} · {bill.description} · AED</strong> : <>
+                <strong>{bill.number} · {bill.supplier || bill.customer} · {bill.date} · {money(bill.amount)} AED</strong>
+                <p>{bill.reason} · {ar ? "الاستحقاق" : "Due"} {bill.due}</p>
+              </>}
+              {bill.entries.map((line: Row, index: number) => <p key={index}>{line.account} · {line.debit ? (ar ? "مدين" : "Debit") : (ar ? "دائن" : "Credit")} {money(line.debit || line.credit || 0)}</p>)}
+            </article>)}
+            <button onClick={() => task(async () => {
+              await api("/assist/plans/" + batch.id + "/confirm", {});
+              setBatch(null);
+              setCsv("");
+            })}>{ar ? "تأكيد الترحيل" : kind === "journal" ? "Confirm journal postings" : kind === "settlement" ? "Confirm settlements" : kind === "movement" ? "Confirm stock movements" : "Confirm invoice postings"} ({batch.steps.length})</button>
+          </>}
+        </> : <><button
           disabled={!csv}
           onClick={() =>
             task(async () => {
@@ -2628,7 +2823,7 @@ function DataTools({
           }
         >
           Import validated rows
-        </button>
+        </button></>}
         <p className="hint">
           Imports are atomic. New suppliers still require qualification.
         </p>

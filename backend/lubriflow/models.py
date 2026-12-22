@@ -1,3 +1,5 @@
+"""SQLAlchemy mappings. Keep changes in sync with backend/migrations/versions."""
+
 from datetime import datetime, timezone
 from uuid import uuid4
 from sqlalchemy import (
@@ -103,6 +105,8 @@ COLLECTIONS = (
     "fundRefunds",
     "financeSchedules",
     "fxRevaluations",
+    "paymentProposals",
+    "automationExceptions",
     "stockPositions", "stockCounts", "reservations", "landedCosts",
     "salesQuotes", "salesReturns", "customerCredits", "boms", "productionOrders",
     "rfqs",
@@ -175,7 +179,9 @@ class DocumentLine(Base):
     position: Mapped[int] = mapped_column(Integer, primary_key=True)
     item_id: Mapped[str] = mapped_column(String(100), index=True)
     quantity: Mapped[float] = mapped_column(Numeric(20, 6))
-    unit_price: Mapped[float] = mapped_column(Numeric(20, 2))
+    # Six stored places retain 0/2/3-decimal transaction-currency unit prices
+    # and quantity pricing without forcing an early base-currency rounding.
+    unit_price: Mapped[float] = mapped_column(Numeric(20, 6))
     discount: Mapped[float] = mapped_column(Numeric(5, 2))
     tax_rate: Mapped[float | None] = mapped_column(Numeric(5, 2))
     payload: Mapped[dict] = mapped_column(JSONB)
@@ -204,6 +210,17 @@ class Mutation(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class AssistPlan(Base):
+    __tablename__ = "assist_plans"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    expires: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    steps: Mapped[list] = mapped_column(JSONB)
+    receipt: Mapped[dict | None] = mapped_column(JSONB)
+
+
 class AutomationRun(Base):
     __tablename__ = "automation_runs"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
@@ -221,3 +238,10 @@ class AutomationRun(Base):
             postgresql_where=text("status IN ('Queued','Running')"),
         ),
     )
+
+
+class QuoteInbox(Base):
+    __tablename__ = "quote_inboxes"
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id"), primary_key=True)
+    next_poll: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    snapshot: Mapped[dict] = mapped_column(JSONB)

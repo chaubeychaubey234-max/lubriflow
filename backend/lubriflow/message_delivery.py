@@ -114,7 +114,7 @@ def messaging_once():
             for message in sending:
                 if datetime.fromisoformat(message["attemptedAt"]) < now() - timedelta(minutes=10):
                     event(message, "Uncertain", "Worker stopped during delivery; review provider logs before resending.")
-            if not sending:
+            if not sending and not tenant.settings.get("automationPaused"):
                 for message in reversed(s["communications"]):
                     if message["status"] not in {"Queued", "Retry"} or message.get("nextAttemptAt", "") > now().isoformat():
                         continue

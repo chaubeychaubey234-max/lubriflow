@@ -6,7 +6,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 COPY backend ./backend
 COPY alembic.ini ./
-RUN mkdir -p /app/var/documents && chown -R app:app /app
+RUN mkdir -p /app/var/documents /app/var/recovery /app/var/backup-status && chown -R app:app /app
 ENV PYTHONPATH=/app/backend PYTHONUNBUFFERED=1
 USER app
 EXPOSE 8000

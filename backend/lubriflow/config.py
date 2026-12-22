@@ -1,3 +1,5 @@
+"""Environment configuration and startup validation for API and worker processes."""
+
 from functools import lru_cache
 from typing import Literal
 from urllib.parse import urlparse
@@ -12,6 +14,7 @@ class Settings(BaseSettings):
     environment: Literal["development", "production", "test"] = "development"
     document_root: str = "./var/documents"
     s3_bucket: str = ""
+    aws_default_region: str = ""
     s3_endpoint_url: str = ""
     azure_document_endpoint: str = ""
     azure_document_key: str = ""
@@ -20,6 +23,7 @@ class Settings(BaseSettings):
     backup_encryption_key: str = ""
     backup_bucket: str = ""
     backup_endpoint_url: str = ""
+    backup_status_path: str = ""
     messaging_live: bool = False
     oidc_issuer: str = ""
     oidc_client_id: str = ""
@@ -28,6 +32,15 @@ class Settings(BaseSettings):
     oidc_required_amr: list[str] = ["mfa"]
     oidc_only: bool = False
     messaging_tenant_ids: list[str] = []
+    agent_model_url: str = ""
+    agent_model_key: str = ""
+    agent_model_name: str = ""
+    agent_model_companies: list[str] = []
+    quote_mail_monitor: bool = False
+    quote_mail_company: str = ""
+    quote_mail_host: str = ""
+    quote_mail_user: str = ""
+    quote_mail_password: str = ""
     smtp_host: str = ""
     smtp_port: int = 465
     smtp_username: str = ""

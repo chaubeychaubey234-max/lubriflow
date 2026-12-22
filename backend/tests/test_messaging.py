@@ -156,6 +156,10 @@ def test_postgres_worker_claim_retry_and_no_duplicate(client, monkeypatch):
             worker.messaging_once()  # Another worker must observe the committed Sending claim.
         return "provider-test-id"
     monkeypatch.setattr(worker, "send", transport)
+    assert mutation(client, "settings", {"automationPaused": True}).is_success
+    worker.messaging_once()
+    assert not calls
+    assert mutation(client, "settings", {"automationPaused": False}).is_success
     worker.messaging_once()
     worker.messaging_once()
     assert len(calls) == 1

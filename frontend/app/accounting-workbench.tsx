@@ -12,6 +12,24 @@ const forms: Record<
       ['kind', 'Treatment', 'options', 'charge,interest,unidentified'],
       ['reason', 'Posting explanation', 'text']],
   },
+  paymentProposal: {
+    label: 'Prepare supplier payment proposal',
+    fields: [['dueThrough', 'Include invoices due through', 'date'], ['scheduledFor', 'Planned payment date', 'date'],
+      ['bankLedger', 'Bank / cash', 'banks'], ['note', 'Payment run note', 'text']],
+  },
+  approvePaymentProposal: {
+    label: 'Approve payment proposal',
+    fields: [['id', 'Payment proposal', 'paymentProposals'], ['reason', 'Independent approval reason', 'text']],
+  },
+  recordPaymentProposal: {
+    label: 'Record externally released proposal',
+    fields: [['id', 'Approved payment proposal', 'paymentProposals'], ['date', 'External payment date', 'date'],
+      ['reference', 'External bank batch reference', 'text']],
+  },
+  cancelPaymentProposal: {
+    label: 'Cancel payment proposal',
+    fields: [['id', 'Active payment proposal', 'paymentProposals'], ['reason', 'Cancellation reason', 'text']],
+  },
   dubaiAccountingDefaults: {
     label: "Apply Dubai defaults (empty company)",
     fields: [],
@@ -240,22 +258,27 @@ const forms: Record<
     fields: [["date", "Opening date", "date"]],
   },
 };
-const today = () => new Date().toLocaleDateString("en-CA");
+export const financeOptions = Object.entries(forms).map(([key,form])=>({key,label:form.label,fields:form.fields.map(f=>f[0])}));
+const today = () => new Date().toISOString().slice(0,10);
 export default function AccountingWorkbench({
+  initial,
   state,
   finance,
   busy,
   submit,
 }: {
+  initial?:{key:string;data:Row};
   state: Row;
   finance: Row;
   busy: boolean;
   submit: (a: string, d: Row) => Promise<boolean | undefined>;
 }) {
-  const [action, setAction] = useState("accountingVoucher");
+  const [action, setAction] = useState(initial?.key || "accountingVoucher");
   const defaults = () => ({
     date: today(),
     through: today(),
+    dueThrough: today(),
+    scheduledFor: today(),
     currency: state.settings.currency,
     toCurrency: state.settings.currency,
     side: "supplier",
@@ -266,7 +289,7 @@ export default function AccountingWorkbench({
     months: 12,
     bankLedger: "LED-BANK",
   });
-  const [values, setValues] = useState<Row>(defaults);
+  const [values, setValues] = useState<Row>(()=>({...defaults(),...initial?.data}));
   const [entries, setEntries] = useState<Row[]>([
     { account: "LED-PUR", debit: 0, credit: 0 },
     { account: "LED-BANK", debit: 0, credit: 0 },
@@ -277,6 +300,10 @@ export default function AccountingWorkbench({
   const [notice, setNotice] = useState("");
   const [accountFilter, setAccountFilter] = useState("");
   const form = forms[action];
+  const ar = state.settings.language === "ar";
+  const selectedProposal = form.fields.some(field => field[2] === "paymentProposals")
+    ? state.paymentProposals.find((p: Row) => p.id === values.id)
+    : undefined;
   const options = (source: string): Row[] =>
     source === 'bankStatements'
       ? state.bankStatements.filter((row: Row) => action === 'bankAdjustment' ? row.status === 'Unreconciled' : row.status === 'Reconciled')
@@ -288,6 +315,11 @@ export default function AccountingWorkbench({
           ? state[values.side === "customer" ? "customers" : "suppliers"]
           : source === "vouchers"
             ? state.journal.filter((j: Row) => j.accountingVoucher)
+        : source === 'paymentProposals'
+          ? (state.paymentProposals || []).filter((proposal: Row) =>
+              action === 'approvePaymentProposal' ? proposal.status === 'Pending review' :
+              action === 'recordPaymentProposal' ? proposal.status === 'Approved' :
+              action === 'cancelPaymentProposal' ? ['Pending review', 'Approved'].includes(proposal.status) : true)
             : state[source] || [];
   const select = (
     key: string,
@@ -319,16 +351,18 @@ export default function AccountingWorkbench({
   ].filter((i: Row) => !fund || i[fund.side] === fund.party);
   return (
     <section className="panel">
-      <h2>Accounting workbench</h2>
+      <h2>{ar ? "مساحة عمل المحاسبة" : "Accounting workbench"}</h2>
       {action === 'bankAdjustment' && <p>This posts a balanced journal on the bank statement date and reconciles that entry. Charges go to Bank charges; interest to Bank interest income; unidentified amounts to Unidentified bank entries for later investigation. Base-currency accounts only. To correct it, unmatch the entry, reverse its accounting voucher, then post the replacement. Tax is not calculated by this workflow.</p>}
+      {['paymentProposal', 'approvePaymentProposal', 'recordPaymentProposal', 'cancelPaymentProposal'].includes(action) && <p>Payment proposals do not transfer funds. A different finance reviewer must approve a proposal before a human records that its external bank release occurred. Any invoice that changes before release stops the proposal from being recorded.</p>}
       <p>
         Amounts are in the selected transaction currency; rates mean
         base-currency units per foreign unit. Payments record external
         transactions and do not send money.
       </p>
       <label>
-        Workflow
+        {ar ? "سير العمل" : "Workflow"}
         <select
+          aria-label={ar ? "سير العمل" : "Workflow"}
           value={action}
           onChange={(e) => {
             setAction(e.target.value);
@@ -520,7 +554,7 @@ export default function AccountingWorkbench({
                   Amount
                   <input
                     type="number"
-                    step="0.01"
+                    step="any"
                     min="0"
                     value={line.amount}
                     onChange={(e) =>
@@ -553,8 +587,15 @@ export default function AccountingWorkbench({
             </button>
           </div>
         )}
+        {selectedProposal && <section aria-label={ar ? "تفاصيل السداد" : "Payment details"}>
+          <h3>{selectedProposal.id} · {selectedProposal.total} {selectedProposal.currency}</h3>
+          <p>{selectedProposal.scheduledFor} · {state.ledgers.find((l: Row) => l.id === selectedProposal.bankLedger)?.name}</p>
+          {selectedProposal.lines.map((line: Row) => <p key={line.invoice}>
+            {state.suppliers.find((s: Row) => s.id === line.supplier)?.name} · {line.invoice} · {line.amount} {line.currency} · {ar ? "تاريخ الاستحقاق" : "Due"} {line.due}
+          </p>)}
+        </section>}
         <button className="primary" disabled={busy}>
-          {busy ? "Saving…" : "Save / post"}
+          {busy ? (ar ? "جارٍ الحفظ…" : "Saving…") : (ar ? "حفظ / ترحيل" : "Save / post")}
         </button>
         <p role="status">{notice}</p>
       </form>

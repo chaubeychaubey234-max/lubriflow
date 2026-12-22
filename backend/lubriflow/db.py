@@ -1,3 +1,5 @@
+"""Shared database engine and request session lifetime. Transaction owners decide when to commit."""
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from .config import settings

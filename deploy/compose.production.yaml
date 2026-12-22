@@ -1,5 +1,22 @@
 # Run from product root with both compose files; DNS must point to this host.
 services:
+  migrate:
+    environment: &production
+      ENVIRONMENT: production
+      APP_ORIGIN: https://${PUBLIC_HOST:?Set the public DNS hostname}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?Set the MFA encryption key}
+  backup:
+    profiles: !reset []
+    environment:
+      <<: *production
+      BACKUP_BUCKET: ${BACKUP_BUCKET:?Set the independent backup bucket}
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?Set the recovery encryption key}
+      BACKUP_STATUS_PATH: /app/var/backup-status/latest.json
+    volumes:
+      - backup_status:/app/var/backup-status
+    logging: &logs
+      driver: json-file
+      options: {max-size: "10m", max-file: "5"}
   proxy:
     image: caddy:2
     ports: ["80:80", "443:443"]
@@ -12,10 +29,13 @@ services:
     depends_on: [web]
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
-    logging: &logs
-      driver: json-file
-      options: {max-size: "10m", max-file: "5"}
+    logging: *logs
   api:
+    environment:
+      <<: *production
+      BACKUP_STATUS_PATH: /app/var/backup-status/latest.json
+    volumes:
+      - backup_status:/app/var/backup-status:ro
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     logging: *logs
@@ -25,6 +45,7 @@ services:
       timeout: 10s
       retries: 3
   worker:
+    environment: *production
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     logging: *logs
@@ -35,5 +56,6 @@ services:
   postgres:
     logging: *logs
 volumes:
+  backup_status:
   tls_data:
   tls_config:

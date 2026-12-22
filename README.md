@@ -1,220 +1,85 @@
 # LubriFlow
 
-**Industrial Purchasing, Material Planning & ERP Platform**
+LubriFlow connects purchasing, receiving, inventory and accounting for UAE trading and service companies. A buyer can prepare an order manually or review a proposed sequence of actions. The same business rules apply when the worker executes confirmed tasks.
 
-LubriFlow is a specialized Enterprise Resource Planning (ERP) and automated procurement platform built for industrial lubricants, blending plants, packaging facilities, and discrete manufacturing operations. It combines strict internal accounting controls, automated purchase workflows, three-way invoice matching, multi-tier approvals, multi-warehouse stock management, and supplier collaboration in a single integrated solution.
+**Release status** • Engineering review. Use synthetic data. Independent accounting, tax, security, recovery and business acceptance are still required before live use.
 
----
+| I want to… | Start here |
+| --- | --- |
+| Inspect the product one section at a time | [Walkthrough and expected results](handbook/REVIEW.md) |
+| Trace a transaction through the code | [Architecture and module responsibilities](handbook/ARCHITECTURE.md) |
+| Locate a particular file | [Source index](handbook/FILES.md) |
+| Understand the checks and their limits | [Verification record](handbook/VERIFICATION.md) |
+| Change the product or investigate a defect | [Contributor guide](CONTRIBUTING.md) |
+| Configure access, integrations or recovery | [Operations and security](SECURITY.md) |
 
-## Key Features
+## Start a local company
 
-### 1. End-to-End Procurement (P2P)
-* **Requisitions & RFQs:** Departmental purchase requisitions (PR) and Requests for Quotation (RFQ) with multi-supplier comparison baskets.
-* **Purchase Orders:** Complete purchase order lifecycle with versioning, revision history, amendment tracking, and pre-closures.
-* **Goods Receipts & Quality Inspection:** Batch/lot tracking, test certificates, manufacturing and expiry dates, vehicle/transporter records, and quality accept/reject gates before stock release.
-* **Three-Way Matching:** Automated verification of PO line rates, accepted receipt quantities (GRN), and supplier invoices with configurable price and rounding tolerances.
-* **Payment Register & Settlements:** Support for bank payments, supplier advances, credit notes, and supplier returns with automatic balance reconciliation.
+Install Docker with Compose v2. Run the following commands from this directory in a **new checkout**. Keep any existing environment file and database credentials when upgrading an existing installation.
 
-### 2. Multi-Tier Approval Matrix & Governance
-* **Configurable Amount Thresholds:** Rules routed dynamically based on currency base amounts and organizational roles.
-* **Separation of Duties:** Enforces that voucher creators cannot approve their own requests; prevents single users from signing off on consecutive stages.
-* **Temporary Delegation:** Administrative delegation of approval authority for defined time windows with audit logging.
-* **Overdue Escalations:** Automation worker identifies delayed approval stages and triggers escalations for supervisory review.
+1. Create a private local configuration. The template contains placeholders. Replace the PostgreSQL password with a unique URL-safe random value before starting. Compose builds its internal database URL from that password.
 
-### 3. Inventory & Warehouse Management
-* **Multi-Warehouse Locations:** Real-time balance tracking across raw materials, packaging, and finished goods warehouses.
-* **Batch, Lot & Serial Tracking:** Full traceability from raw base oil receipts to intermediate batches and final packaged lubricants.
-* **Barcode Support:** Native barcode lookup and scanner integration for fast material receiving and physical counts.
-* **Stock Movements & Counts:** Physical stock counts, adjustments, reservations, and landed cost allocations.
-
-### 4. Manufacturing & Material Requirements Planning (MRP)
-* **Multi-Level Bills of Materials (BOM):** Recipe formulations with component yields, pack sizes, and scrap percentages.
-* **Production Orders:** Work orders with material issue, partial consumption, output yield, and batch genealogy.
-* **Automated Material Planning:** BOM explosion preview identifying usable stock, reserved inventory, and immediate purchase shortages.
-
-### 5. Financial Accounting & Books
-* **Dual-Entry General Ledger:** Automatic journal generation on invoice posting, payments, returns, and inventory transfers.
-* **Financial Reports:** Real-time Trial Balance, Profit & Loss (P&L), Balance Sheet, Aged Payables, and Purchase Register.
-* **Multi-Currency:** Transaction currency handling with explicit exchange rates and FX revaluation capabilities.
-* **Bank Reconciliation:** Bank statement import with rule-based matching against posted vouchers.
-
-### 6. Supplier Collaboration Portal
-* **Dedicated Vendor Interface:** Restricted external portal for qualified suppliers.
-* **Order Management:** Real-time access to issued purchase orders with direct acceptance or decline responses.
-* **Invoice Submission:** Direct upload of vendor billing details for finance review and automated 3-way matching.
-
-### 7. Automation Engine
-* **Policy-Driven Execution:** Background worker evaluates replenishment rules, auto-conversion of approved PRs, automated approvals within defined thresholds, and batch invoice matching.
-* **Idempotency Protection:** LangGraph state machine backed by persistent checkpointing ensures guaranteed once-only command execution.
-
----
-
-## Technology Stack
-
-| Component | Technology | Details |
-|---|---|---|
-| **Frontend** | Next.js 15, React 19, TypeScript | App Router, responsive styling, standalone build |
-| **API & Business Logic** | FastAPI, Python 3.12+, Pydantic v2 | Strict Decimal arithmetic, domain state machine |
-| **Database** | PostgreSQL 16+, SQLAlchemy 2 | Immutable schema history via Alembic migrations |
-| **Workflow Engine** | LangGraph, Postgres Checkpointer | Durable background automation execution |
-| **Authentication & Security** | Argon2id, Session Cookies, TOTP MFA | Role-based permissions, strict CORS, CSP headers |
-| **Packaging** | Docker, Docker Compose | Web, API, database, and background worker containers |
-
----
-
-## Project Structure
-
-```text
-lubriflow/
-├── backend/
-│   ├── lubriflow/
-│   │   ├── domain.py             # Authoritative state transitions & business calculations
-│   │   ├── api.py                # Authenticated REST endpoints & middleware
-│   │   ├── models.py             # SQLAlchemy database models & schemas
-│   │   ├── accounting.py         # General ledger, vouchers, and chart of accounts
-│   │   ├── finance.py            # Balance sheet, P&L, aged reports, and journals
-│   │   ├── approval_policy.py    # Approval matrix routing, delegation & escalation
-│   │   ├── automation.py         # LangGraph state machine for background tasks
-│   │   ├── worker.py             # Continuous worker for automation & escalations
-│   │   ├── inventory.py          # Stock positions, movements & landed costs
-│   │   ├── manufacturing.py      # BOM explosion & production work orders
-│   │   ├── material_planning.py  # MRP shortage calculations & demand previews
-│   │   └── security.py           # Multi-factor authentication (MFA/TOTP)
-│   ├── migrations/               # Alembic database migration versions
-│   └── tests/                    # Comprehensive unit and integration test suite
-├── frontend/
-│   ├── app/
-│   │   ├── page.tsx              # Main ERP workspace & navigation
-│   │   ├── forms.ts              # Form schemas, validations & formatting helpers
-│   │   ├── procurement-dashboard.tsx # Replenishment & quotation analysis
-│   │   ├── material-planner.tsx  # Interactive BOM explosion & planning interface
-│   │   ├── accounting-workbench.tsx  # Financial vouchers & ledger entry
-│   │   └── styles.css            # Custom responsive design system
-│   ├── next.config.ts            # Proxy rewrites and security headers
-│   └── package.json              # Frontend dependencies and build scripts
-├── sample_data/
-│   └── erp_sample_pack/          # Verification datasets, CSV fixtures & data dictionary
-├── scripts/
-│   ├── prepare_demo.py           # Starter tenant and role account seed script
-│   ├── http_smoke.py             # End-to-end integration smoke testing
-│   └── validate_sample_pack.py   # Dataset validation and accounting checks
-├── compose.yaml                  # Production Docker Compose orchestration
-└── pyproject.toml                # Python package metadata and dependencies
-```
-
----
-
-## Quick Start
-
-### Option A: Running with Docker (Recommended)
-
-1. **Clone the repository:**
    ```sh
-   git clone https://github.com/chaubeychaubey234-max/lubriflow.git
-   cd lubriflow
+   cp -n .env.example .env
+   chmod 600 .env
+   openssl rand -hex 32
    ```
 
-2. **Configure environment:**
-   ```sh
-   cp .env.example .env
-   # Edit .env and set strong secrets for POSTGRES_PASSWORD and MFA_ENCRYPTION_KEY
-   ```
+2. Put the generated value in `POSTGRES_PASSWORD` in `.env`. Leave delivery, mailbox monitoring and external model access off during review. Start the application and check the API through the web server.
 
-3. **Start the platform:**
    ```sh
+   docker compose config --quiet
    docker compose up --build -d
+   docker compose ps --all
+   curl --fail http://localhost:3000/api/health
    ```
 
-4. **Initialize company and administrator:**
+   The migration service should exit successfully. If startup is still in progress, inspect `docker compose logs --tail=60 migrate api web` before retrying.
+
+3. For a new company, create the first administrator once. Each successful invocation creates a separate company.
+
    ```sh
-   docker compose exec api uv run python -m lubriflow.cli
+   docker compose exec api uv run --no-sync python -m lubriflow.cli
    ```
-   Follow the prompts to enter your company name, admin email, and initial password.
 
-5. **Access the application:**
-   * **Web Workspace:** [http://localhost:3000](http://localhost:3000)
-   * **API Swagger Docs:** [http://localhost:3000/api/docs](http://localhost:3000/api/docs)
+4. Open [LubriFlow](http://localhost:3000) with that account. Choose trading or services during provisioning. New companies start in AED, Dubai time, manual mode and pending tax setup. Complete the company settings and create separate reviewer accounts before testing approvals.
 
----
+Use `docker compose stop` to pause and `docker compose start` to resume. The database and documents use named volumes. Removing those volumes destroys the stored records.
 
-### Option B: Local Development Setup
+## How it fits together
 
-#### Prerequisites
-* Python 3.12 or newer with `uv` package manager
-* Node.js 22+ with `npm`
-* PostgreSQL 14+ running locally
+| Process | Main responsibility | Entry point |
+| --- | --- | --- |
+| Next.js and React | Workspace, forms, dashboards and plan review | [page.tsx](frontend/app/page.tsx) |
+| FastAPI | Sessions, company access, validation and HTTP routing | [api.py](backend/lubriflow/api.py) |
+| Domain services | Purchase rules, inventory movements and journal entries | [domain.py](backend/lubriflow/domain.py) |
+| SQLAlchemy and PostgreSQL | Company records, transaction boundaries and history | [repository.py](backend/lubriflow/repository.py) |
+| Worker and LangGraph | Delegated actions, scheduled routines and delivery | [worker.py](backend/lubriflow/worker.py) |
 
-#### 1. Backend Setup
-```sh
-# Install Python dependencies
-uv sync --frozen
+The [interactive API](http://localhost:3000/api/docs) and [OpenAPI schema](http://localhost:3000/api/openapi.json) are available when the services are running. Browsing a route does not grant permission to execute it.
 
-# Apply database migrations
-uv run alembic upgrade head
+## First automation review
 
-# Start FastAPI server
-uv run python -m uvicorn lubriflow.api:app --host 127.0.0.1 --port 8000 --reload
-```
+Open **Assist me → Procurement agent** as a buyer. With an approved requisition, try “Create RFQs for PR-000001, then send those RFQs”. Substitute the actual reference. Inspect the selected supplier, items, quantities and messages before confirming. No eligible records, missing permissions or missing supplier consent can prevent execution. Confirm once and inspect delegated work after refresh.
 
-#### 2. Worker Setup (in a separate terminal)
-```sh
-# Start the background automation worker
-uv run python -m lubriflow.worker
-```
+The built-in interpreter supports a bounded set of instructions. External model suggestions are optional. An outbox entry records a queued message. Verify delivery separately. Approval, physical receipt, payment release and filing remain distinct business decisions.
 
-#### 3. Frontend Setup (in a separate terminal)
-```sh
-cd frontend
-npm ci
-npm run dev
-```
-Open [http://localhost:3000](http://localhost:3000) to view the application.
+## Development
 
----
-
-## Sample Data & Seeding
-
-A starter seed script is included to quickly populate a working test environment with realistic items, suppliers, approval routes, and orders:
+Use Python 3.13, uv, Node.js 22 and PostgreSQL server and client tools on PATH. See [local development](CONTRIBUTING.md) for prerequisites and troubleshooting.
 
 ```sh
-uv run python scripts/prepare_demo.py
-```
-This script creates pre-configured role accounts (Administrator, Buyer, Approver, Finance, Stores, Quality Inspector, and Supplier). Generated credentials are saved locally to `var/demo-access.json`.
-
-Full industry fixtures and verification datasets are available in the `sample_data/erp_sample_pack/` directory.
-
----
-
-## Quality Assurance & Tests
-
-Run the test suite to verify domain logic, database operations, and frontend builds:
-
-```sh
-# Run backend test suite
-uv run pytest
-
-# Check code formatting and linting
-uv run ruff check backend
-
-# Frontend TypeScript verification
-npm --prefix frontend run typecheck
-
-# Frontend production build
-npm --prefix frontend run build
+uv sync --frozen --python 3.13
+npm --prefix frontend ci
+bash scripts/check.sh
 ```
 
----
+The checks use an isolated, short-lived PostgreSQL cluster. They do not require an existing company database. Browser acceptance is a separate check.
 
-## Security
+## Scope and sample data
 
-* **Separation of Duties:** Built-in safeguards ensure segregation between purchase authorization, goods receipt, and payment execution.
-* **Session Management:** Secure server-side sessions with HTTP-only, SameSite cookies.
-* **MFA Support:** Time-based One-Time Password (TOTP) two-factor authentication with recovery codes.
-* **Audit Trail:** Every mutation, voucher entry, approval decision, and system action is permanently recorded in the audit event log.
-
----
+The [release register](RELEASE_BACKLOG.md) records earlier measurements and outstanding work. The [legacy sample pack](sample_data/erp_sample_pack/README.md) is fictional India/INR migration material. Use the UAE fixtures in [browser acceptance](scripts/browser_acceptance.py) for the current launch scenario. Do not combine those two datasets.
 
 ## Author
 
-**Ankush Chaubey**  
-GitHub: [@chaubeychaubey234-max](https://github.com/chaubeychaubey234-max)
+[Ankush Chaubey](https://github.com/chaubeychaubey234-max)

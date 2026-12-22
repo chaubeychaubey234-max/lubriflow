@@ -1,0 +1,73 @@
+name: Product verification
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: lubriflow_test
+          POSTGRES_PASSWORD: isolated-ci-test-password
+          POSTGRES_DB: lubriflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lubriflow_test -d lubriflow_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://lubriflow_test:isolated-ci-test-password@127.0.0.1:5432/lubriflow_test
+      ENVIRONMENT: test
+      APP_ORIGIN: http://localhost:3000
+      PYTHONPATH: backend:backend/tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.9.5'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Python dependencies
+        run: uv sync --frozen --python 3.13
+      - name: Install database backup client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client-16
+      - name: Validate backend
+        run: |
+          uv run --frozen ruff check backend scripts/check_database.py scripts/source_index.py
+          python3 scripts/source_index.py --check
+      - name: Build database from migrations
+        run: uv run alembic upgrade head
+      - name: Test all backend workflows with PostgreSQL
+        run: uv run pytest backend/tests -q --junitxml=test-results.xml
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+      - name: Verify frontend
+        run: npm --prefix frontend run typecheck && npm --prefix frontend run build
+      - name: Verify navigation and browser workflows
+        run: |
+          node --test frontend/tests/*.test.mjs
+          .venv/bin/uvicorn lubriflow.api:app --host 127.0.0.1 --port 8000 &
+          api_pid=$!
+          cp -R frontend/.next/static frontend/.next/standalone/.next/
+          HOSTNAME=127.0.0.1 PORT=3000 node frontend/.next/standalone/server.js &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" || true' EXIT
+          curl --retry 15 --retry-delay 2 --retry-all-errors --fail --silent --show-error http://localhost:3000/api/health
+          .venv/bin/python scripts/browser_acceptance.py
+      - name: Preserve test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-results
+          path: test-results.xml

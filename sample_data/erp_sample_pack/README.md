@@ -5,7 +5,7 @@
 Contains CSV seed data, configurable policies, sample approvals, infrastructure/security/recovery requirements, test cases, benchmarks and expected totals. All names, IDs, GSTINs and bank entries are synthetic and are **not legal/tax advice**. No production credentials, bank connections or approved accounting policies are included.
 
 ## Quick start
-1. Read `docs/IMPLEMENTATION_GUIDE.md`.
+1. Review the [current walkthrough](../../handbook/REVIEW.md) and the limits of this legacy dataset. Work in a separate test company.
 2. Import `data/` CSV files in dependency order: company → customers/vendors/items/warehouses → BOM and stock → transactional tables → journals.
 3. Load `config/` JSON as draft tenant settings.
 4. Compare imports against `validation/expected_totals.json` and run `data/acceptance_tests.csv`.

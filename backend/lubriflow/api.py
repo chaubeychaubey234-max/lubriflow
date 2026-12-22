@@ -1,4 +1,9 @@
+"""FastAPI composition and HTTP boundaries. Business changes enter through authenticated company context."""
+
 from copy import deepcopy
+from collections import OrderedDict
+from threading import Lock
+from time import monotonic
 import hashlib
 import logging
 from uuid import uuid4
@@ -21,6 +26,8 @@ from .ocr import router as ocr_router
 from .sso import router as sso_router
 from .companies import router as companies_router
 from .uae_tax_api import router as uae_tax_router
+from .uae_compliance_api import router as uae_compliance_router
+from .assist import router as assist_router
 from starlette.middleware.sessions import SessionMiddleware
 
 app = FastAPI(title="LubriFlow API", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
@@ -66,6 +73,8 @@ app.include_router(security_router)
 app.include_router(sso_router)
 app.include_router(companies_router)
 app.include_router(uae_tax_router)
+app.include_router(uae_compliance_router)
+app.include_router(assist_router)
 
 
 @app.middleware("http")
@@ -168,16 +177,41 @@ def bank_match_suggestions(statement_id: str, user=Depends(staff), db=Depends(da
     return suggestions(load(db, tenant_lock(db, user.tenant_id)), statement_id)
 
 
-def snapshot(db, tenant, user):
-    state = load(db, tenant)
+def visible_document(user, doc):
+    if user.role in {"admin", "finance"}:
+        return True
+    return doc["collection"] != "invoices" and (
+        user.role in {"buyer", "approver"} or doc.get("actor") == user.id
+        or (doc["collection"] == "receipts" and user.role in {"stores", "quality"})
+    )
+
+
+def snapshot(db, tenant, user, state=None):
+    if state is None:
+        state = load(db, tenant)
+    state["attachments"] = [d for d in state["attachments"] if visible_document(user, d)]
+    for doc in state["attachments"]:
+        doc.pop("key", None)
+        if user.role not in {"admin", "finance"}:
+            doc.pop("ocr", None)
+        elif doc.get("ocr"):
+            doc["ocr"].pop("operation", None)
+            doc["ocr"].pop("reservation", None)
     if user.role not in {"admin", "buyer", "approver", "finance"}:
         state["communications"] = []
         for supplier in state["suppliers"]:
             supplier.pop("messaging", None)
     if user.role not in {"admin","finance"}:
-        for collection in "accountingDocuments bankFxMovements voucherTypes financeBudgets partyFunds fundAllocations fundRefunds financeSchedules fxRevaluations".split():
+        for collection in (
+            "accountingDocuments", "bankFxMovements", "voucherTypes", "financeBudgets",
+            "partyFunds", "fundAllocations", "fundRefunds", "financeSchedules", "fxRevaluations",
+            "paymentProposals", "bankStatements", "journal", "payments", "assets",
+            "depreciationRuns", "taxReturns",
+        ):
             state[collection]=[]
     state["drafts"] = [d for d in state["drafts"] if d["actor"] == user.id]
+    if user.role not in {"admin", "finance", "sales"}:
+        state["customerPayments"] = []
     if user.role != "admin":
         state["accounts"] = state["accounts"] if user.role == "finance" else []
     return dict(state=state, revision=tenant.revision, actor=actor(user))
@@ -187,6 +221,14 @@ def snapshot(db, tenant, user):
 def health(db=Depends(database)):
     db.execute(sql_text("SELECT 1"))
     return {"status": "ok", "service": "lubriflow-api"}
+
+
+@app.get("/api/readiness")
+def readiness(user=Depends(staff)):
+    from .readiness import deployment_readiness
+
+    role(user, "admin")
+    return deployment_readiness(settings())
 
 
 @app.post("/api/auth/login")
@@ -239,20 +281,42 @@ def logout(request: Request, response: Response, user=Depends(current_user), db=
     return {"ok": True}
 
 
+_workspace_cache = OrderedDict()
+_workspace_lock = Lock()
+
+
 @app.get("/api/workspace")
 def workspace(user=Depends(staff), db=Depends(database)):
-    tenant = tenant_lock(db, user.tenant_id)
-    return snapshot(db, tenant, user)
+    tenant = tenant_lock(db, user.tenant_id, read_only=True)
+    # Authenticate and resolve membership on every request, including warm reads.
+    key = (tenant.id, tenant.revision, user.id, user.role, user.name)
+    with _workspace_lock:
+        cached = _workspace_cache.get(key)
+        if cached and cached[0] > monotonic():
+            _workspace_cache.move_to_end(key)
+            return Response(cached[1], media_type="application/json")
+    response = JSONResponse(snapshot(db, tenant, user))
+    if len(response.body) <= 8_000_000:
+        with _workspace_lock:
+            _workspace_cache[key] = (monotonic() + 20, response.body)
+            while len(_workspace_cache) > 8:
+                _workspace_cache.popitem(last=False)
+    return response
 
 
 @app.post("/api/workspace")
 def command(body: Command, user=Depends(staff), db=Depends(database)):
+    # Filter the command's flushed state through the same role checks as a GET.
+    # Replayed requests need the current workspace, not the historical response.
+    saved = {}
     result, revision, duplicate = execute(
-        db, user.tenant_id, actor(user), body.action, body.data, body.requestId, body.revision
+        db, user.tenant_id, actor(user), body.action, body.data, body.requestId, body.revision,
+        saved_state=saved,
     )
-    output = snapshot(db, db.get(Tenant, user.tenant_id), user)
+    output = snapshot(db, db.get(Tenant, user.tenant_id), user, None if duplicate else saved)
+    response = JSONResponse(dict(**output, result=result, duplicate=duplicate))
     db.commit()
-    return dict(**output, result=result, duplicate=duplicate)
+    return response
 
 
 @app.get("/api/finance")
@@ -458,11 +522,50 @@ async def upload(
 def download(document_id: str, user=Depends(staff), db=Depends(database)):
     s = load(db, tenant_lock(db, user.tenant_id))
     doc = get(s, "attachments", document_id)
+    if not visible_document(user, doc):
+        from fastapi import HTTPException
+        raise HTTPException(404, "Document unavailable.")
     return Response(
         read_document(user.tenant_id, doc["key"]),
         media_type=doc["type"],
         headers={"Content-Disposition": 'attachment; filename="document"'},
     )
+
+
+def supplier_invitations(state, supplier_id):
+    from .domain import qualified
+    supplier = get(state, "suppliers", supplier_id)
+    if not qualified(supplier):
+        return []
+    sent = {m["source"] for m in state["communications"]
+            if m["supplier"] == supplier_id and m["purpose"] == "rfq"
+            and m["status"] in {"Accepted", "Sent", "Delivered", "Read"}}
+    return [r for r in state["rfqs"] if r["supplier"] == supplier_id and r["id"] in sent
+            and r["status"] == "Open" and r["due"] >= today()]
+
+
+def supplier_quote(state, user, data):
+    from .domain import record_request, dec
+    invitation = next((r for r in supplier_invitations(state,user.supplier_id) if r["id"] == data.get("rfq")),None)
+    require(invitation is not None, "Invitation unavailable.")
+    prices = data.get("prices")
+    require(isinstance(prices,dict) and set(prices) == {line["item"] for line in invitation["lines"]},
+            "Provide a price for each requested item.")
+    from .currency_precision import currency_exponent
+    scale = currency_exponent(state["settings"]["currency"])
+    freight = amount(data.get("freight",0))
+    require(dec(freight) == dec(data.get("freight",0)), "Freight must match the supported precision.")
+    values = []
+    for line in invitation["lines"]:
+        price = amount(prices[line["item"]], True, scale)
+        require(dec(price) == dec(prices[line["item"]]), "Use positive prices at the company currency precision.")
+        values.append(dict(item=line["item"], qty=line["qty"], price=price))
+    lead = dec(data.get("leadDays"))
+    require(0 <= lead <= 3650 and lead == int(lead), "Choose a valid lead time.")
+    require(isinstance(data.get("valid"),str), "Choose a validity date.")
+    return record_request(state,"quote",dict(supplier=user.supplier_id, rfq=invitation["id"],
+            lines=values, leadDays=int(lead), valid=data["valid"], paymentDays=30,
+            freight=freight,note=text(data.get("note",""))),actor(user))
 
 
 @app.get("/api/portal")
@@ -496,6 +599,10 @@ def portal(user=Depends(current_user), db=Depends(database)):
         supplier=supplier["name"],
         revision=tenant.revision,
         orders=orders,
+        invitations=[dict(id=r["id"],due=r["due"],currency=s["settings"]["currency"],
+                          lines=[dict(item=l["item"],qty=l["qty"],name=get(s,"items",l["item"])["name"],
+                                      unit=get(s,"items",l["item"])["unit"]) for l in r["lines"]])
+                     for r in supplier_invitations(s,user.supplier_id)],
         submissions=[v for v in s["portalSubmissions"] if v["supplier"] == user.supplier_id],
     )
 
@@ -509,6 +616,14 @@ def portal_command(body: Command, user=Depends(current_user), db=Depends(databas
         return previous
     require(tenant.revision == body.revision, "Workspace changed. Refresh before saving.")
     s = load(db, tenant)
+    if body.action == "quote":
+        quote = supplier_quote(s,user,body.data)
+        audit(s,user,"Supplier quote",quote["id"])
+        save(db,tenant,s)
+        result = dict(ok=True,id=quote["id"])
+        remember_command(db,user.tenant_id,user.id,body,fingerprint,result)
+        db.commit()
+        return result
     po = get(s, "orders", body.data.get("po"))
     require(
         po["supplier"] == user.supplier_id
@@ -571,11 +686,19 @@ def runs(user=Depends(staff), db=Depends(database)):
     ]
 
 
+@app.get("/api/automation/preview")
+def automation_preview_endpoint(user=Depends(staff), db=Depends(database)):
+    from .domain import automation_preview
+    role(user, "admin")
+    return automation_preview(load(db, tenant_lock(db, user.tenant_id)))
+
+
 @app.post("/api/automation")
 def enqueue(user=Depends(staff), db=Depends(database)):
     role(user, "admin")
     tenant = tenant_lock(db, user.tenant_id)
     require(tenant.settings.get("mode") == "automatic", "Switch to automatic mode first.")
+    require(not tenant.settings.get("automationPaused", False), "Automation is paused by the emergency kill switch.")
     existing = db.scalar(
         select(AutomationRun).where(
             AutomationRun.tenant_id == user.tenant_id, AutomationRun.status.in_(["Queued", "Running"])

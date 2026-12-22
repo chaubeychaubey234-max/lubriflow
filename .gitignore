@@ -10,8 +10,24 @@ __pycache__/
 *.tsbuildinfo
 var/
 backups/
-docs/
+# Historical local evidence is private. Shared project guides live in handbook/.
+/docs/
 *.command
 *.log
 .coverage
 .DS_Store
+
+# Private configuration and local verification artifacts
+.env.*
+!.env.example
+*.pem
+*.p12
+*.key
+*.dump
+*.lfdr
+*.sql.gz
+test-results.xml
+playwright-report/
+test-results/
+coverage/
+htmlcov/

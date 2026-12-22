@@ -1,3 +1,5 @@
+"""Document storage operations for local files and configured object storage."""
+
 from pathlib import Path
 from uuid import uuid4
 import boto3

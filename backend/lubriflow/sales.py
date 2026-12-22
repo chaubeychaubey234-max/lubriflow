@@ -26,8 +26,11 @@ def sales_action(s, action, d, actor):
     if action in {"salesQuote", "salesOrder"}:
         customer = active(s, "customers", d["customer"])
         date = voucher_date(s, d.get("date"))
+        currency = text(d.get("currency") or s["settings"]["currency"], "Currency").upper()
+        from .accounting import fx
         r = dict(id=identifier(s, "SQ" if action == "salesQuote" else "SO"), customer=customer["id"], date=date,
-                 due=valid_date(d.get("due") or date), lines=lines(s, d["lines"]), tax=amount(d.get("tax", s["settings"]["defaultTax"])),
+                 due=valid_date(d.get("due") or date), lines=lines(s, d["lines"], date, currency), tax=amount(d.get("tax", s["settings"]["defaultTax"])),
+                 currency=currency, rate=str(fx(s, currency, date, d.get("rate"))),
                  warehouse=active(s, "warehouses", d.get("warehouse", "WH-MAIN"))["id"], note=text(d.get("note", "")),
                  status="Open", createdBy=actor["id"])
         require(r["tax"] <= 100 and r["due"] >= date, "Check sales date and tax rate.")
@@ -59,14 +62,14 @@ def sales_action(s, action, d, actor):
         require(order["status"] == "Open", "Sales order is not open.")
         date = voucher_date(s, d.get("date"))
         require(date >= order["date"], "Delivery cannot precede order.")
-        ls = lines(s, d["lines"])
+        ls = lines(s, d["lines"], date, order.get("currency"))
         r = dict(id=identifier(s, "DN"), order=order["id"], customer=order["customer"], date=date,
                  warehouse=order["warehouse"], lines=ls, status="Delivered", movements=[])
         for line in ls:
             original = next((l for l in order["lines"] if l["item"] == line["item"]), None)
             delivered = sum_qty([doc for doc in s["deliveries"] if doc["order"] == order["id"]], line["item"])
             require(original and dec(delivered) + dec(line["qty"]) <= dec(original["qty"]), "Delivery exceeds ordered quantity.")
-            for key in ("price", "discount", "taxRate"):
+            for key in ("price", "discount", "taxRate", "taxTreatment", "taxProfile"):
                 if key in original:
                     line[key] = original[key]
             movement = move(s, actor, line["item"], -dec(line["qty"]), r["id"], "Customer delivery", order["warehouse"],
@@ -79,18 +82,19 @@ def sales_action(s, action, d, actor):
         order = get(s, "salesOrders", d["order"])
         date = voucher_date(s, d.get("date"))
         require(date >= order["date"], "Invoice cannot precede its order.")
-        ls = lines(s, d["lines"])
+        ls = lines(s, d["lines"], date, order.get("currency"))
         for line in ls:
             original = next((l for l in order["lines"] if l["item"] == line["item"]), None)
             delivered = sum_qty([doc for doc in s["deliveries"] if doc["order"] == order["id"] and doc["date"] <= date], line["item"])
             billed = sum_qty([doc for doc in s["salesInvoices"] if doc["order"] == order["id"] and doc["status"] != "Void"], line["item"])
             require(original and dec(delivered) >= dec(billed) + dec(line["qty"]), "Invoice exceeds delivered quantity at the invoice date.")
-            for key in ("price", "discount", "taxRate"):
+            for key in ("price", "discount", "taxRate", "taxTreatment", "taxProfile"):
                 if key in original:
                     line[key] = original[key]
         customer = get(s, "customers", order["customer"])
         r = dict(id=identifier(s, "SI"), order=order["id"], customer=order["customer"], number=text(d.get("number"), "Invoice reference", True),
-                 date=date, due=valid_date(d.get("due") or add_days(date, customer.get("creditDays", 0))), lines=ls, tax=order["tax"], status="Posted")
+                 date=date, due=valid_date(d.get("due") or add_days(date, customer.get("creditDays", 0))), lines=ls, tax=order["tax"],
+                 currency=order.get("currency", s["settings"]["currency"]), rate=order.get("rate", "1"), status="Posted")
         require(r["due"] >= date, "Due date cannot precede invoice.")
         require(not any(i["customer"] == r["customer"] and i["number"].casefold() == r["number"].casefold() for i in s["salesInvoices"]), "Duplicate invoice reference.")
         t = totals(r)

@@ -336,6 +336,11 @@ def test_postgres_schedule_worker_and_disabled_owner(api_client):  # noqa: F811
     response = mutation(api_client, "financeSchedule", payload)
     assert response.status_code == 200, response.text
     sid = response.json()["result"]["id"]
+    assert mutation(api_client, "settings", {"automationPaused": True}).is_success
+    finance_once()
+    paused = api_client.get("/api/workspace").json()["state"]
+    assert not get(paused, "financeSchedules", sid)["runs"]
+    assert mutation(api_client, "settings", {"automationPaused": False}).is_success
     finance_once()
     finance_once()
     state = api_client.get("/api/workspace").json()["state"]

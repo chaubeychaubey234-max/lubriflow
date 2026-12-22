@@ -1,3 +1,5 @@
+"""Password verification, login sessions and request-scoped company roles."""
+
 import hashlib
 import secrets
 from types import SimpleNamespace

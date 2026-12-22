@@ -3,6 +3,8 @@
 import logging
 from uuid import uuid4
 from sqlalchemy import select
+from fastapi import HTTPException
+from .company_access import company_role
 from .db import Session
 from .models import Tenant, User, now, RECORDS
 from .repository import load, save
@@ -29,7 +31,7 @@ def finance_once():
         try:
             with Session.begin() as db:
                 tenant = db.scalar(select(Tenant).where(Tenant.id == tid).with_for_update(skip_locked=True))
-                if not tenant:
+                if not tenant or tenant.settings.get("automationPaused"):
                     continue
                 s = load(db, tenant)
                 changed = False
@@ -38,12 +40,11 @@ def finance_once():
                         continue
                     owner = db.get(User, sch.get("authorisedBy", ""))
                     try:
-                        if (
-                            not owner
-                            or not owner.active
-                            or owner.tenant_id != tid
-                            or owner.role not in {"admin", "finance"}
-                        ):
+                        try:
+                            owner_role = company_role(db, owner, tid) if owner else None
+                        except HTTPException:
+                            owner_role = None
+                        if owner_role not in {"admin", "finance"}:
                             raise RuleError(
                                 "Schedule authorisation is no longer valid. Finance must review and resume."
                             )

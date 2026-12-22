@@ -275,17 +275,24 @@ def main():
         if args.interval_hours < 1:
             parser.error("interval must be at least one hour")
         while True:
+            started = time.monotonic()
             try:
                 path = args.path / (now().strftime("%Y%m%dT%H%M%SZ") + "-" + str(uuid4()) + ".lfdr")
                 export_bundle(path)
                 verify_bundle(path)
                 if args.upload:
                     upload_bundle(path)
+                    status_path = settings().backup_status_path
+                    if status_path:
+                        marker = Path(status_path)
+                        pending = marker.with_suffix(".pending")
+                        pending.write_text(json.dumps({"verifiedAt": now().isoformat()}))
+                        pending.replace(marker)
                 print(json.dumps(dict(event="backup_completed", at=now().isoformat(), remote=args.upload)), flush=True)
             except Exception as error:
                 print(json.dumps(dict(event="backup_failed", at=now().isoformat(), error=type(error).__name__)), flush=True)
                 raise SystemExit(1) from None
-            time.sleep(args.interval_hours * 3600)
+            time.sleep(max(0, args.interval_hours * 3600 - (time.monotonic() - started)))
     elif args.action == "export":
         export_bundle(args.path)
         verify_bundle(args.path)

@@ -1,3 +1,4 @@
+import {voucher,digits} from "./voucher.mjs";
 export type Row = Record<string, any>;
 export type Field = {
   key: string;
@@ -94,6 +95,8 @@ const invoiceFields = [
   f("note", "Notes", "textarea"),
 ];
 export const forms: Record<string, Field[]> = {
+  assignAutomationException: [f("assignedTo", "Exception owner")],
+  resolveAutomationException: [f("resolution", "Resolution", "textarea")],
   stockDisposition: [f("position", "Stock position", "select", "stockPositions"), {...f("status", "Quality disposition", "options"), options: ["Quarantined", "Available"]}, reason],
   confirmOpeningCost: [f("position", "Opening position", "select", "stockPositions"), f("value", "Verified opening stock value", "number"), date, reason],
   itemTracking: [item, {...f("tracking", "Tracking mode", "options"), options: ["none", "lot", "serial"]}, f("barcode", "Barcode")],
@@ -223,6 +226,10 @@ export const forms: Record<string, Field[]> = {
     f("address", "Address"),
     f("warehouse", "Warehouse", "select", "warehouses"),
     f("rate", "Tax rate %", "number"),
+    {...f("treatment", "Tax treatment", "options"), options: ["standard", "zero", "exempt", "out-of-scope"]},
+    f("effectiveFrom", "Effective from", "date"),
+    f("effectiveTo", "Effective to (optional)", "date"),
+    f("jurisdiction", "Jurisdiction / country code"),
     f("email", "Email", "email"),
     f("phone", "Phone"),
     f("taxId", "Tax registration number"),
@@ -445,24 +452,10 @@ export const pages: Record<
   },
 };
 export function total(r: Row) {
-  return (r.lines || []).reduce(
-    (sum: number, l: Row) => {
-      const net =
-        Math.round(
-          Number(l.qty || 0) *
-            Number(l.price || 0) *
-            (1 - Number(l.discount || 0) / 100) *
-            100,
-        ) / 100;
-      return (
-        sum + net + Math.round(net * Number(l.taxRate ?? r.tax ?? 0)) / 100
-      );
-    },
-    Number(r.freight || 0),
-  );
+  return voucher(r).total;
 }
-export function money(n: any) {
-  return new Intl.NumberFormat("en", { maximumFractionDigits: 2 }).format(Number(n || 0));
+export function money(n: any,currency?:string) {
+  return new Intl.NumberFormat("en", { maximumFractionDigits: digits(currency) }).format(Number(n || 0));
 }
 export function localDate() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "UTC" }).format(

@@ -8,3 +8,13 @@ frontend/.next
 **/__pycache__
 .pytest_cache
 .ruff_cache
+**/.env*
+**/*.pem
+**/*.p12
+**/*.key
+**/*.dump
+**/*.lfdr
+**/*.log
+**/.DS_Store
+docs
+sample_data

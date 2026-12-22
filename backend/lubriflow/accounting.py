@@ -17,6 +17,7 @@ from .domain import (
     today,
     journal,
 )
+from .currency_precision import decimal_amount
 
 ACTIONS = set(
     "voucherType accountingVoucher reverseVoucher financeSchedule runFinanceSchedules cancelFinanceSchedule project financeBudget partyFunds allocateFunds refundFunds revalueFX disposeAsset reviseAsset enablePerpetual classifyCashFlow onAccountCredit resumeFinanceSchedule dubaiAccountingDefaults bankCurrency currencyTransfer accountingInvoice unmatchBank".split()
@@ -74,6 +75,14 @@ def fx(s, currency, day, supplied=None):
         value = dec(max(candidates, key=lambda r: r["date"])["rate"])
     require(value > 0 and value <= dec("1000000"), "Exchange rate must be positive and bounded.")
     return value
+
+
+def transaction_amount(value, currency, positive=False):
+    """Validate transaction-currency scale before it is translated to base."""
+    try:
+        return float(decimal_amount(value, currency, positive=positive))
+    except ValueError as error:
+        require(False, str(error))
 
 
 def dimensions(s, line):
@@ -418,10 +427,10 @@ def action(s, command, d, actor):
             ),
             "Duplicate accounting invoice reference.",
         )
-        net = amount(d["amount"], True)
-        tax = amount(d.get("taxAmount", 0))
-        total = money(dec(net) + dec(tax))
         currency = (d.get("currency") or s["settings"]["currency"]).upper()
+        net = transaction_amount(d["amount"], currency, True)
+        tax = transaction_amount(d.get("taxAmount", 0), currency)
+        total = float(dec(net) + dec(tax))
         rate = fx(s, currency, day, d.get("rate"))
         account = account_name(s, d["account"])
         require(
@@ -469,9 +478,9 @@ def action(s, command, d, actor):
         require(side in {"supplier", "customer"}, "Choose a party type.")
         party = active(s, "suppliers" if side == "supplier" else "customers", d["party"])
         day = voucher_date(s, d.get("date"))
-        net = amount(d["amount"], True)
-        tax = amount(d.get("taxAmount", 0))
         currency = (d.get("currency") or s["settings"]["currency"]).upper()
+        net = transaction_amount(d["amount"], currency, True)
+        tax = transaction_amount(d.get("taxAmount", 0), currency)
         rate = fx(s, currency, day, d.get("rate"))
         ref = text(d.get("reference"), "Credit note reference", True)
         require(
@@ -484,7 +493,7 @@ def action(s, command, d, actor):
             == ("expense" if side == "supplier" else "revenue"),
             "Choose the relevant expense or revenue account.",
         )
-        value = money(dec(net) + dec(tax))
+        value = float(dec(net) + dec(tax))
         r = dict(
             id=identifier(s, "FUND"),
             side=side,
@@ -521,8 +530,8 @@ def action(s, command, d, actor):
         require(side in {"supplier", "customer"}, "Choose supplier or customer.")
         party = active(s, "suppliers" if side == "supplier" else "customers", d["party"])
         day = voucher_date(s, d.get("date"))
-        value = amount(d["amount"], True)
         currency = text((d.get("currency") or s["settings"]["currency"])).upper()
+        value = transaction_amount(d["amount"], currency, True)
         rate = fx(s, currency, day, d.get("rate"))
         bank = active_ledger(s, d.get("bankLedger", "LED-BANK"))
         ref = text(d.get("reference"), "External payment reference", True)
@@ -588,7 +597,7 @@ def action(s, command, d, actor):
         result = []
         for a in allocations:
             inv, outstanding = invoice_open(s, fund["side"], a["invoice"])
-            value = amount(a["amount"], True)
+            value = transaction_amount(a["amount"], fund["currency"], True)
             require(
                 inv[fund["side"]] == fund["party"] and day >= inv["date"],
                 "Invoice party/date does not match.",
@@ -654,7 +663,7 @@ def action(s, command, d, actor):
     if command == "refundFunds":
         fund = get(s, "partyFunds", d["fund"])
         day = voucher_date(s, d.get("date"))
-        value = amount(d["amount"], True)
+        value = transaction_amount(d["amount"], fund["currency"], True)
         require(
             day >= fund["date"] and dec(value) <= remaining_funds(s, fund),
             "Refund exceeds unallocated funds or precedes receipt.",
@@ -1067,7 +1076,7 @@ def after_command(s, previous, command, d, result):
         currency = (parent or {}).get(
             "currency", (d.get("currency") or result.get("currency", s["settings"]["currency"]))
         )
-        rate = fx(s, currency, result["date"], d.get("rate"))
+        rate = fx(s, currency, result["date"], d.get("rate", (parent or {}).get("rate")))
         result.update(currency=currency, rate=str(rate))
         if parent:
             for key in ("costCentre", "project"):
@@ -1099,7 +1108,7 @@ def after_command(s, previous, command, d, result):
             else dec(money(applied * carrying_rate(previous, inv, result["date"])))
         )
         result.update(
-            appliedAmount=money(applied),
+            appliedAmount=transaction_amount(applied, inv.get("currency", s["settings"]["currency"])),
             carryingBase=money(carrying),
             currency=inv.get("currency", s["settings"]["currency"]),
             rate=str(rate),

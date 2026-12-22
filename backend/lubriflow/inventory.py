@@ -16,7 +16,7 @@ def tracking(line):
 def receipt_tracking(receipt, line, s):
     from .accounting import fx
     po=get(s,"orders",receipt["po"])
-    rate=fx(s,po.get("currency",s["settings"]["currency"]),receipt["date"])
+    rate=fx(s,po.get("currency",s["settings"]["currency"]),receipt["date"],po.get("rate"))
     return dict(bin=line.get("bin", ""), lot=line.get("lot") or receipt.get("batch", ""),
                 serial=line.get("serial", ""), expiry=line.get("expiry") or receipt.get("expiry", ""),
                 unit_cost=dec(line["price"]) * rate * (1 - dec(line.get("discount", 0)) / 100), entry_date=receipt["date"])
@@ -67,7 +67,8 @@ def move(s, actor, item_id, delta, reference, kind, warehouse="WH-MAIN", **optio
         p = next((p for p in s["stockPositions"] if (p["item"], p["warehouse"], p["bin"], p["lot"], p["serial"]) == (item_id, warehouse, bin_id, lot, serial)), None)
         if p is None:
             p = dict(id=identifier(s, "POS"), item=item_id, warehouse=warehouse, bin=bin_id, lot=lot,
-                     serial=serial, expiry=expiry, qty=0, value=0, version=0, costBasis="Recorded movements", status="Available")
+                     serial=serial, expiry=expiry, qty=0, value=0, version=0, receivedAt=date,
+                     costBasis="Recorded movements", status="Available")
             s["stockPositions"].append(p)
         require(not p["expiry"] or not expiry or p["expiry"] == expiry, "Lot expiry conflicts with existing stock.")
         p["expiry"] = p["expiry"] or expiry
@@ -89,7 +90,10 @@ def move(s, actor, item_id, delta, reference, kind, warehouse="WH-MAIN", **optio
             and (not options.get("position") or p["id"] == options["position"])
             and (not reservation or p["id"] == reservation["position"])
             and (not p["expiry"] or p["expiry"] >= date or options.get("allow_expired"))]
-        candidates.sort(key=lambda p: (p["expiry"] or "9999-12-31", p["id"]))
+        if s["settings"].get("inventoryIssueMethod", "fifo") == "fefo":
+            candidates.sort(key=lambda p: (p["expiry"] or "9999-12-31", p.get("receivedAt", "1900-01-01"), p["id"]))
+        else:
+            candidates.sort(key=lambda p: (p.get("receivedAt", "1900-01-01"), p["id"]))
         available = sum((max(dec(0), dec(p["qty"]) - held(s, p["id"], reservation_id)) for p in candidates), dec(0))
         require(available >= -delta, "Insufficient unreserved, unexpired stock at the selected location.")
         needed = -delta
@@ -249,7 +253,8 @@ def inventory_report(s):
     copy = deepcopy(s)
     for item in copy["items"]:
         ensure_positions(copy, item)
-    return dict(method="Moving average per warehouse/bin/lot/serial position", positions=[
+    return dict(method=("FEFO by expiry" if copy["settings"].get("inventoryIssueMethod") == "fefo"
+                        else "FIFO by receipt layer"), positions=[
         dict(p, reserved=float(held(copy, p["id"])), available=float(dec(p["qty"]) - held(copy, p["id"]))
              if p["status"] == "Available" and (not p["expiry"] or p["expiry"] >= today())
              and get(copy, "warehouses", p["warehouse"]).get("active", True)

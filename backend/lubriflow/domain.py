@@ -6,13 +6,14 @@ All money calculations use Decimal; a failed command leaves the supplied state u
 from copy import deepcopy
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from .currency_precision import currency_exponent, decimal_amount
 from math import ceil
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 import re
 
 COLLECTIONS = (
-    "accountingDocuments bankFxMovements voucherTypes projects financeBudgets partyFunds fundAllocations fundRefunds financeSchedules fxRevaluations settingsChangeRequests stockPositions stockCounts reservations landedCosts salesQuotes salesReturns customerCredits boms productionOrders "
+    "accountingDocuments bankFxMovements voucherTypes projects financeBudgets partyFunds fundAllocations fundRefunds financeSchedules fxRevaluations paymentProposals settingsChangeRequests automationExceptions stockPositions stockCounts reservations landedCosts salesQuotes salesReturns customerCredits boms productionOrders "
     "suppliers items requisitions quotes orders receipts returns invoices credits payments "
     "stockMoves journal comments warehouses costCentres ledgers prices drafts attachments rfqs communications "
     "accounts portalSubmissions branches bins taxProfiles customers contracts approvalPolicies automationRules salesOrders deliveries salesInvoices customerPayments bankStatements assets depreciationRuns exchangeRates taxReturns audit"
@@ -31,7 +32,7 @@ PERMISSIONS = {
     "finance": set(
         "approve invoice editInvoice voidInvoice match post pay reversePayment credit comment "
         "account journal reverseJournal linkSubmission rejectSubmission bankStatement bankStatementImport bankImportMapping reconcileBank reconcileBankGroup reconcileBankSplit "
-        "asset depreciate exchangeRate taxWorkpaper closePeriod closeYear landedCost customerCredit confirmOpeningCost requestSettingsChange approveSettingsChange".split()
+        "asset depreciate exchangeRate taxWorkpaper closePeriod closeYear landedCost customerCredit confirmOpeningCost requestSettingsChange approveSettingsChange paymentProposal approvePaymentProposal recordPaymentProposal cancelPaymentProposal".split()
     ),
     "viewer": set(),
     "system": {"requisition", "forecastRequisition", "convert", "order", "submit", "approve", "match", "escalateApproval"},
@@ -64,17 +65,19 @@ def dec(value):
         raise RuleError("Enter a valid number.") from None
 
 
-def money(value):
-    return float(dec(value).quantize(Decimal(".01"), rounding=ROUND_HALF_UP))
+def money(value, scale=2):
+    """Round a money value using the selected transaction-currency scale."""
+    require(isinstance(scale, int) and 0 <= scale <= 6, "Invalid currency precision.")
+    return float(dec(value).quantize(Decimal(1).scaleb(-scale), rounding=ROUND_HALF_UP))
 
 
-def amount(value=0, positive=False):
+def amount(value=0, positive=False, scale=2):
     number = dec(value)
     require(
         0 <= number <= Decimal("10000000000") and (not positive or number > 0),
         "Amount is outside the supported range.",
     )
-    return money(number)
+    return money(number, scale)
 
 
 def quantity(value):
@@ -157,11 +160,15 @@ def empty(company="Your company"):
             timezone="UTC",
             fiscalYearStart="01-01",
             taxRegime="standard",
+            language="en",
             mode="manual",
             autoPO=False,
             autoApprove=False,
             autoMatch=True,
             autoReorder=False,
+            automationPaused=False,
+            automationExceptionOwner="",
+            inventoryIssueMethod="fefo",
             limit=10000,
             financeThreshold=50000,
             budgetMonthly=1000000,
@@ -197,22 +204,53 @@ def empty(company="Your company"):
     return s
 
 
-def lines(s, values):
+def lines(s, values, document_date=None, currency=None):
     require(isinstance(values, list) and 1 <= len(values) <= 100, "Add 1–100 item lines.")
+    profile_date = valid_date(document_date or today())
+    currency = (currency or s["settings"]["currency"]).upper()
+    try:
+        currency_exponent(currency)
+    except ValueError as error:
+        raise RuleError(str(error)) from None
     seen, result = set(), []
     for value in values:
         item = get(s, "items", value.get("item"))
         require(item["id"] not in seen, "Combine duplicate items into one line.")
         seen.add(item["id"])
+        requested_unit = text(value.get("unit", item["unit"]), "Unit", True)
+        conversion = next((row for row in item.get("uomConversions", []) if row["unit"] == requested_unit), None)
+        factor = 1 if requested_unit == item["unit"] else (conversion or {}).get("factor")
+        require(factor is not None, "Unit is not configured for this item.")
         line = dict(
             item=item["id"],
-            qty=quantity(value.get("qty")),
-            price=amount(value.get("price", 0)),
+            qty=quantity(dec(value.get("qty")) * dec(factor)),
+            price=0,
             discount=amount(value.get("discount", 0)),
             description=text(value.get("description", item["specification"])),
         )
+        if requested_unit != item["unit"]:
+            line.update(entryUnit=requested_unit, entryQty=quantity(value.get("qty")), conversionFactor=float(dec(factor)))
+        try:
+            line["price"] = float(decimal_amount(value.get("price", 0), currency))
+        except ValueError as error:
+            raise RuleError(str(error)) from None
         if value.get("taxRate") not in (None, ""):
             line["taxRate"] = amount(value["taxRate"])
+        if value.get("taxTreatment") not in (None, ""):
+            require(value["taxTreatment"] in {"standard", "zero", "exempt", "out-of-scope"},
+                    "Choose a supported tax treatment.")
+            line["taxTreatment"] = value["taxTreatment"]
+        if value.get("taxProfile"):
+            profile = active(s, "taxProfiles", value["taxProfile"])
+            require(profile.get("effectiveFrom", "1900-01-01") <= profile_date
+                    and (not profile.get("effectiveTo") or profile["effectiveTo"] >= profile_date),
+                    "Tax profile is not effective on the document date.")
+            line["taxProfile"] = profile["id"]
+            line["taxRate"] = profile["rate"]
+            line["taxTreatment"] = profile["treatment"]
+        if value.get("inputTaxRecoveryPercent") not in (None, ""):
+            line["inputTaxRecoveryPercent"] = amount(value["inputTaxRecoveryPercent"])
+            require(line["inputTaxRecoveryPercent"] <= 100, "Input VAT recovery percentage must be 0–100%.")
         for key in ("bin", "lot", "serial", "expiry", "reservation"):
             if value.get(key):
                 line[key] = text(value[key], key)
@@ -222,22 +260,26 @@ def lines(s, values):
 
 
 def totals(record):
+    try:
+        scale = currency_exponent(record.get("currency", "AED"))
+    except ValueError as error:
+        raise RuleError(str(error)) from None
     gross = discount = net = tax = Decimal(0)
     for line in record["lines"]:
-        g = dec(money(dec(line["qty"]) * dec(line["price"])))
-        d = dec(money(g * dec(line.get("discount", 0)) / 100))
+        g = dec(money(dec(line["qty"]) * dec(line["price"]), scale))
+        d = dec(money(g * dec(line.get("discount", 0)) / 100, scale))
         gross += g
         discount += d
         net += g - d
-        tax += dec(money((g - d) * dec(line.get("taxRate", record.get("tax", 0))) / 100))
+        tax += dec(money((g - d) * dec(line.get("taxRate", record.get("tax", 0))) / 100, scale))
     freight = dec(record.get("freight", 0))
     return dict(
-        gross=money(gross),
-        discount=money(discount),
-        subtotal=money(net),
-        tax=money(tax),
-        freight=money(freight),
-        total=money(net + tax + freight),
+        gross=money(gross, scale),
+        discount=money(discount, scale),
+        subtotal=money(net, scale),
+        tax=money(tax, scale),
+        freight=money(freight, scale),
+        total=money(net + tax + freight, scale),
     )
 
 
@@ -289,7 +331,8 @@ def balance(s, invoice):
             ),
             Decimal(0),
         )
-        - sum((dec(c.get("appliedAmount",c["amount"])) for c in s["credits"] if c["invoice"] == invoice["id"]), Decimal(0))
+        - sum((dec(c.get("appliedAmount",c["amount"])) for c in s["credits"] if c["invoice"] == invoice["id"]), Decimal(0)),
+        currency_exponent(invoice.get("currency", s["settings"]["currency"])),
     )
 
 
@@ -413,6 +456,41 @@ def act(state, action, data, actor):
     state.clear()
     state.update(working)
     return result
+
+
+def record_request(s, action, d, actor):
+    entry_date = voucher_date(s, d.get("date"))
+    currency = text(d.get("currency") or s["settings"]["currency"], "Currency").upper()
+    r = dict(
+        id=identifier(s, "PR" if action == "requisition" else "RFQ"),
+        date=entry_date,
+        lines=lines(s, d.get("lines"), entry_date, currency),
+        note=text(d.get("note", "")),
+        createdBy=actor["id"],
+    )
+    if action == "requisition":
+        r.update(department=text(d.get("department", "Operations")), status="Pending")
+        s["requisitions"].insert(0, r)
+    else:
+        get(s, "suppliers", d["supplier"])
+        from .accounting import fx
+        r.update(
+            supplier=d["supplier"],
+            valid=valid_date(d["valid"]),
+            leadDays=int(amount(d.get("leadDays", 7))),
+            status="Received",
+            currency=currency, rate=str(fx(s, currency, r["date"], d.get("rate"))),
+            tax=amount(d.get("tax", s["settings"]["defaultTax"])), freight=amount(d.get("freight", 0)),
+            paymentDays=int(amount(d.get("paymentDays", 30))),
+        )
+        require(r["tax"] <= 100 and r["valid"] >= r["date"], "Check quotation tax and validity dates.")
+        s["quotes"].insert(0, r)
+        if d.get("rfq"):
+            request = get(s, "rfqs", d["rfq"])
+            require(request["supplier"] == d["supplier"] and request["status"] == "Open", "Choose an open RFQ for this supplier.")
+            r["rfq"] = request["id"]
+            request.update(status="Responded", quote=r["id"])
+    return r
 
 
 def perform(s, action, d, actor):
@@ -556,6 +634,17 @@ def perform(s, action, d, actor):
             inspectionRequired=d.get("inspectionRequired", d.get("quality")) is True,
             **{k: text(d.get(k, "")) for k in ["sku", "category", "specification", "grade"]},
         )
+        conversions = d.get("uomConversions", [])
+        require(isinstance(conversions, list) and len(conversions) <= 20, "Provide up to 20 unit conversions.")
+        seen_units = set()
+        normalized = []
+        for row in conversions:
+            require(isinstance(row, dict), "Each unit conversion must be an object.")
+            unit = text(row.get("unit"), "Conversion unit", True)
+            require(unit != values["unit"] and unit not in seen_units, "Conversion units must be unique and not the base unit.")
+            seen_units.add(unit)
+            normalized.append(dict(unit=unit, factor=quantity(row.get("factor"))))
+        values["uomConversions"] = normalized
         require(
             values["target"] > values["reorder"] and values["taxRate"] <= 100,
             "Check target stock and tax rate.",
@@ -580,38 +669,11 @@ def perform(s, action, d, actor):
             r = dict(id=identifier(s, "ITM"), stock=amount(d.get("stock", 0)), **values)
             r["sku"] = r["sku"] or r["id"]
             r["stockByWarehouse"] = {"WH-MAIN": r["stock"]}
+            if not r["stock"]:
+                r["positionsInitialized"] = True
             s["items"].append(r)
     elif action in {"requisition", "quote"}:
-        r = dict(
-            id=identifier(s, "PR" if action == "requisition" else "RFQ"),
-            date=voucher_date(s, d.get("date")),
-            lines=lines(s, d.get("lines")),
-            note=text(d.get("note", "")),
-            createdBy=actor["id"],
-        )
-        if action == "requisition":
-            r.update(department=text(d.get("department", "Operations")), status="Pending")
-            s["requisitions"].insert(0, r)
-        else:
-            get(s, "suppliers", d["supplier"])
-            from .accounting import fx
-            currency = text(d.get("currency") or s["settings"]["currency"], "Currency").upper()
-            r.update(
-                supplier=d["supplier"],
-                valid=valid_date(d["valid"]),
-                leadDays=int(amount(d.get("leadDays", 7))),
-                status="Received",
-                currency=currency, rate=str(fx(s, currency, r["date"], d.get("rate"))),
-                tax=amount(d.get("tax", s["settings"]["defaultTax"])), freight=amount(d.get("freight", 0)),
-                paymentDays=int(amount(d.get("paymentDays", 30))),
-            )
-            require(r["tax"] <= 100 and r["valid"] >= r["date"], "Check quotation tax and validity dates.")
-            s["quotes"].insert(0, r)
-            if d.get("rfq"):
-                request = get(s, "rfqs", d["rfq"])
-                require(request["supplier"] == d["supplier"] and request["status"] == "Open", "Choose an open RFQ for this supplier.")
-                r["rfq"] = request["id"]
-                request.update(status="Responded", quote=r["id"])
+        r = record_request(s, action, d, actor)
     elif action in {"approvePR", "rejectPR"}:
         r = get(s, "requisitions", d["id"])
         require(r["status"] == "Pending", "Requisition is not pending.")
@@ -634,7 +696,25 @@ def perform(s, action, d, actor):
             require(r["valid"] >= today(), "Quotation expired.")
             require(qualified(get(s, "suppliers", r["supplier"])), "Supplier qualification expired or was revoked.")
             groups[r["supplier"]] = r["lines"]
+            if r.get("rfq"):
+                request = get(s, "rfqs", r["rfq"])
+                if request.get("requisition"):
+                    original = get(s, "requisitions", request["requisition"])
+                    require(original["status"] == "Approved" and request.get("quote") == r["id"],
+                            "This demand has already been ordered or the offer was replaced.")
+                    require({l["item"]:l["qty"] for l in original["lines"]} == {l["item"]:l["qty"] for l in r["lines"]},
+                            "Quoted quantities differ from the approved request. Review before awarding.")
+                    original.update(status="Converted", awardedQuote=r["id"])
+                    for other in s["rfqs"]:
+                        if other.get("requisition") != original["id"] or other["id"] == request["id"]:
+                            continue
+                        if other["status"] == "Responded":
+                            get(s,"quotes",other["quote"])["status"] = "Not selected"
+                        if other["status"] != "Closed":
+                            other.update(status="Closed",reason="Another quotation was awarded.")
         else:
+            require(not any(x.get("requisition")==r["id"] and x["status"]!="Closed" for x in s["rfqs"]),
+                    "An RFQ is linked to this request. Review the supplier response before ordering.")
             for line in r["lines"]:
                 groups.setdefault(get(s, "items", line["item"])["supplier"], []).append(line)
         for supplier, order_lines in groups.items():
@@ -654,13 +734,17 @@ def perform(s, action, d, actor):
         ledger = active(s, "ledgers", d.get("purchaseLedger", "LED-PUR"))
         active(s, "costCentres", d.get("costCentre", "CC-OPS"))
         require(ledger["type"] == "purchase", "Choose a purchase ledger.")
+        from .accounting import fx
+        currency = text(d.get("currency") or s["settings"]["currency"], "Currency").upper()
         values = dict(
             supplier=vendor["id"],
             date=entry_date,
             due=valid_date(d.get("due") or add_days(entry_date, vendor["leadDays"])),
             tax=amount(d.get("tax", s["settings"]["defaultTax"])),
-            freight=amount(d.get("freight", 0)),
-            lines=lines(s, d.get("lines")),
+            freight=amount(d.get("freight", 0), scale=currency_exponent(currency)),
+            lines=lines(s, d.get("lines"), entry_date, currency),
+            currency=currency,
+            rate=str(fx(s, currency, entry_date, d.get("rate"))),
             warehouse=warehouse["id"],
             costCentre=d.get("costCentre", "CC-OPS"),
             purchaseLedger=ledger["id"],
@@ -780,7 +864,7 @@ def perform(s, action, d, actor):
             r.update(status="Cancelled", cancelReason=text(d.get("reason"), "Reason", True))
         elif action == "preclose":
             require(r["status"] in ACTIVE_PO | {"Approved"}, "Order cannot be preclosed.")
-            for line in lines(s, d["lines"]):
+            for line in lines(s, d["lines"], currency=r.get("currency")):
                 pl = next((l for l in r["lines"] if l["item"] == line["item"]), None)
                 used = max(
                     received(s, r["id"], line["item"], True),
@@ -817,7 +901,8 @@ def perform(s, action, d, actor):
     elif action == "receipt":
         po = get(s, "orders", d["po"])
         require(po["status"] in ACTIVE_PO, "Receive only issued active orders.")
-        ls = lines(s, d["lines"])
+        entry_date = voucher_date(s, d.get("date"))
+        ls = lines(s, d["lines"], entry_date, po.get("currency"))
         for line in ls:
             pl = next((l for l in po["lines"] if l["item"] == line["item"]), None)
             require(
@@ -831,7 +916,6 @@ def perform(s, action, d, actor):
             get(s, "items", line["item"]).get("inspectionRequired", get(s, "items", line["item"]).get("quality", False))
             for line in ls
         )
-        entry_date = voucher_date(s, d.get("date"))
         require(entry_date >= po["date"], "Receipt cannot precede its order.")
         r = dict(
             id=identifier(s, "GRN"),
@@ -901,7 +985,8 @@ def perform(s, action, d, actor):
             ),
             "Duplicate supplier invoice reference.",
         )
-        ls = lines(s, d["lines"])
+        entry_date = voucher_date(s, d.get("date"))
+        ls = lines(s, d["lines"], entry_date, po.get("currency"))
         for line in ls:
             pl = next((l for l in po["lines"] if l["item"] == line["item"]), None)
             require(
@@ -912,7 +997,6 @@ def perform(s, action, d, actor):
                 <= effective(pl) + 0.000001,
                 "Invoice exceeds unbilled quantity.",
             )
-        entry_date = voucher_date(s, d.get("date"))
         supplier_date = valid_date(d.get("supplierDate") or entry_date)
         require(entry_date >= po["date"] and supplier_date <= entry_date, "Check invoice dates.")
         values = dict(
@@ -924,8 +1008,10 @@ def perform(s, action, d, actor):
             due=valid_date(d.get("due") or add_days(supplier_date, po["paymentDays"])),
             lines=ls,
             tax=amount(d.get("tax", po["tax"])),
-            freight=amount(d.get("freight", 0)),
-            amount=amount(d.get("amount"), True),
+            freight=amount(d.get("freight", 0), scale=currency_exponent(po.get("currency", s["settings"]["currency"]))),
+            amount=amount(d.get("amount"), True, currency_exponent(po.get("currency", s["settings"]["currency"]))),
+            currency=po.get("currency", s["settings"]["currency"]),
+            rate=po.get("rate", "1"),
             purchaseLedger=po["purchaseLedger"],
             costCentre=po["costCentre"],
             status="Pending match",
@@ -964,9 +1050,122 @@ def perform(s, action, d, actor):
                 r["date"],
             )
             r["status"] = "Posted"
+    elif action == "paymentProposal":
+        from .accounting import invoice_open, transaction_amount
+        due_through = valid_date(d.get("dueThrough") or today())
+        scheduled_for = valid_date(d.get("scheduledFor") or due_through)
+        bank = active(s, "ledgers", d.get("bankLedger", "LED-BANK"))
+        require(bank["type"] in {"bank", "cash"}, "Choose a bank or cash ledger.")
+        selected = [("invoices", i, dec(balance(s, i))) for i in s["invoices"]
+                    if i["status"] in POSTED and i["due"] <= due_through and balance(s, i) > 0]
+        selected += [("accountingDocuments", i, invoice_open(s, "supplier", i["id"])[1]) for i in s["accountingDocuments"]
+                     if i.get("side") == "supplier" and i["status"] in POSTED and i["due"] <= due_through
+                     and invoice_open(s, "supplier", i["id"])[1] > 0]
+        requested = d.get("invoices")
+        if requested is not None:
+            require(isinstance(requested, list) and requested and all(isinstance(x, dict) for x in requested),
+                    "Choose one or more supplier invoices.")
+            requested_ids = [(row.get("collection", "invoices"), row.get("invoice")) for row in requested]
+            require(len(requested_ids) == len(set(requested_ids)), "Choose each supplier invoice once.")
+            selected = []
+            for collection, invoice_id in requested_ids:
+                require(collection in {"invoices", "accountingDocuments"}, "Invalid supplier invoice type.")
+                invoice = get(s, collection, invoice_id)
+                if collection == "invoices":
+                    outstanding = dec(balance(s, invoice))
+                else:
+                    invoice, outstanding = invoice_open(s, "supplier", invoice_id)
+                require(invoice["status"] in POSTED and outstanding > 0, "Every selected invoice must be posted and unpaid.")
+                selected.append((collection, invoice, outstanding))
+        require(selected, "No unpaid posted supplier invoices match this proposal.")
+        active_invoice_ids = {(line.get("collection", "invoices"), line["invoice"]) for proposal in s["paymentProposals"]
+                              if proposal["status"] in {"Pending review", "Approved"}
+                              for line in proposal["lines"]}
+        proposal_lines = []
+        currencies = set()
+        for collection, invoice, outstanding in selected:
+            currency = invoice.get("currency", s["settings"]["currency"])
+            currencies.add(currency)
+            require((collection, invoice["id"]) not in active_invoice_ids,
+                    "An active payment proposal already includes invoice " + invoice["id"] + ".")
+            requested_amount = next((row.get("amount") for row in (requested or [])
+                                     if row.get("invoice") == invoice["id"] and row.get("collection", "invoices") == collection), None)
+            value = transaction_amount(outstanding if requested_amount in (None, "") else requested_amount, currency, True)
+            require(value <= outstanding, "Proposal amount exceeds the current unpaid balance.")
+            proposal_lines.append(dict(collection=collection, invoice=invoice["id"], supplier=invoice["supplier"],
+                                       amount=value, due=invoice["due"], currency=currency))
+        require(len(currencies) == 1, "Create separate payment proposals for each transaction currency.")
+        proposal_currency = currencies.pop()
+        r = dict(id=identifier(s, "PP"), date=today(), dueThrough=due_through, scheduledFor=scheduled_for,
+                 bankLedger=bank["id"], currency=proposal_currency, lines=proposal_lines,
+                 total=money(sum((dec(line["amount"]) for line in proposal_lines), Decimal(0)), currency_exponent(proposal_currency)),
+                 status="Pending review", proposedBy=actor["id"], note=text(d.get("note", "")))
+        s["paymentProposals"].insert(0, r)
+    elif action == "approvePaymentProposal":
+        from .accounting import invoice_open
+        r = get(s, "paymentProposals", d.get("id"))
+        require(r["status"] == "Pending review", "Payment proposal is not awaiting approval.")
+        require(r["proposedBy"] != actor["id"], "A different finance reviewer must approve this payment proposal.")
+        for line in r["lines"]:
+            collection = line.get("collection", "invoices")
+            invoice = get(s, collection, line["invoice"])
+            outstanding = dec(balance(s, invoice)) if collection == "invoices" else invoice_open(s, "supplier", invoice["id"])[1]
+            require(invoice["status"] in POSTED and dec(line["amount"]) <= outstanding,
+                    "An invoice changed; create a new payment proposal.")
+        r.update(status="Approved", approvedBy=actor["id"], approvedAt=datetime.now(ZoneInfo("UTC")).isoformat(),
+                 approvalReason=text(d.get("reason"), "Approval reason", True))
+    elif action == "recordPaymentProposal":
+        from .accounting import action as accounting_action, invoice_open, transaction_amount
+        r = get(s, "paymentProposals", d.get("id"))
+        require(r["status"] == "Approved", "Only an approved payment proposal can be recorded.")
+        require(r["proposedBy"] != actor["id"], "The proposer cannot record this payment release.")
+        entry_date = voucher_date(s, d.get("date"))
+        external_reference = text(d.get("reference"), "External bank batch reference", True)
+        bank = active(s, "ledgers", r["bankLedger"])
+        recorded = []
+        for index, line in enumerate(r["lines"], start=1):
+            collection = line.get("collection", "invoices")
+            invoice = get(s, collection, line["invoice"])
+            value = transaction_amount(line["amount"], line.get("currency", r["currency"]), True)
+            outstanding = dec(balance(s, invoice)) if collection == "invoices" else invoice_open(s, "supplier", invoice["id"])[1]
+            require(invoice["status"] in POSTED and value <= outstanding,
+                    "An invoice changed; do not record this outdated payment proposal.")
+            require(entry_date >= invoice["date"], "Payment cannot precede the bill.")
+            reference = external_reference + "/" + str(index)
+            require(not any(p["reference"].casefold() == reference.casefold() for p in s["payments"] + s["partyFunds"]),
+                    "Duplicate external payment reference.")
+            if collection == "invoices":
+                payment = dict(id=identifier(s, "PAY"), invoice=invoice["id"], amount=value, reference=reference,
+                               date=entry_date, bankLedger=bank["id"], status="Recorded", method="Approved payment proposal",
+                               note="Recorded from " + r["id"], proposal=r["id"],
+                               currency=invoice.get("currency", s["settings"]["currency"]), rate=invoice.get("rate", "1"))
+                s["payments"].insert(0, payment)
+                entries = [dict(account="Accounts payable", debit=value), dict(account=bank["name"], credit=value)]
+                if payment["currency"] != s["settings"]["currency"]:
+                    from .accounting import translated
+                    entries = translated(entries, dec(payment["rate"]))
+                entry = journal(s, payment["id"], "External payment recorded", entries, entry_date)
+                entry.update(currency=payment["currency"], rate=payment["rate"])
+                invoice_status(s, invoice)
+                recorded.append(payment["id"])
+            else:
+                fund = accounting_action(s, "partyFunds", dict(side="supplier", party=invoice["supplier"], amount=value,
+                                                                 currency=invoice["currency"], rate=invoice["rate"], date=entry_date,
+                                                                 bankLedger=bank["id"], reference=reference), actor)
+                accounting_action(s, "allocateFunds", dict(fund=fund["id"], date=entry_date,
+                                                             allocations=[dict(invoice=invoice["id"], amount=value)]), actor)
+                fund["proposal"] = r["id"]
+                recorded.append(fund["id"])
+        r.update(status="Recorded externally", recordedBy=actor["id"], recordedAt=datetime.now(ZoneInfo("UTC")).isoformat(),
+                 externalReference=external_reference, payments=recorded)
+    elif action == "cancelPaymentProposal":
+        r = get(s, "paymentProposals", d.get("id"))
+        require(r["status"] in {"Pending review", "Approved"}, "Only active payment proposals can be cancelled.")
+        r.update(status="Cancelled", cancelledBy=actor["id"], cancelledAt=datetime.now(ZoneInfo("UTC")).isoformat(),
+                 cancellationReason=text(d.get("reason"), "Cancellation reason", True))
     elif action == "pay":
         invoice = get(s, "invoices", d["id"])
-        value = amount(d.get("amount"), True)
+        value = amount(d.get("amount"), True, currency_exponent(invoice.get("currency", s["settings"]["currency"])))
         require(
             invoice["status"] in POSTED and value <= balance(s, invoice),
             "Payment exceeds the unpaid posted balance.",
@@ -1039,7 +1238,9 @@ def perform(s, action, d, actor):
             ),
             "Duplicate credit reference.",
         )
-        ls = lines(s, d["lines"])
+        entry_date = voucher_date(s, d.get("date"))
+        credit_currency = invoice.get("currency", s["settings"]["currency"])
+        ls = lines(s, d["lines"], entry_date, credit_currency)
         for line in ls:
             il = next((l for l in invoice["lines"] if l["item"] == line["item"]), None)
             used = sum_qty([c for c in s["credits"] if c["invoice"] == invoice["id"]], line["item"])
@@ -1048,9 +1249,8 @@ def perform(s, action, d, actor):
                 "Credit exceeds remaining invoiced quantity.",
             )
             line.update({k: v for k, v in il.items() if k not in {"qty"}})
-        t = totals(dict(lines=ls, tax=invoice["tax"]))
+        t = totals(dict(lines=ls, tax=invoice["tax"], currency=credit_currency))
         require(t["total"] > 0, "Credit must be positive.")
-        entry_date = voucher_date(s, d.get("date"))
         require(entry_date >= invoice["date"], "Credit cannot precede invoice.")
         r = dict(
             id=identifier(s, "CR"),
@@ -1084,7 +1284,8 @@ def perform(s, action, d, actor):
             receipt["status"] == "Accepted" and po["status"] != "Closed",
             "Return requires an accepted receipt on an open order.",
         )
-        ls = lines(s, d["lines"])
+        entry_date = voucher_date(s, d.get("date"))
+        ls = lines(s, d["lines"], entry_date)
         for line in ls:
             original = next((l for l in receipt["lines"] if l["item"] == line["item"]), None)
             previous = sum_qty([r for r in s["returns"] if r["receipt"] == receipt["id"]], line["item"])
@@ -1098,7 +1299,6 @@ def perform(s, action, d, actor):
                 "Credit posted goods before returning.",
             )
             line["price"] = original["price"]
-        entry_date = voucher_date(s, d.get("date"))
         require(entry_date >= receipt["date"], "Return cannot precede receipt.")
         r = dict(
             id=identifier(s, "RTN"),
@@ -1154,6 +1354,17 @@ def perform(s, action, d, actor):
         if collection == "taxProfiles":
             r["rate"] = amount(d.get("rate", 0))
             require(r["rate"] <= 100, "Tax rate cannot exceed 100%.")
+            r["treatment"] = d.get("treatment", "standard")
+            require(r["treatment"] in {"standard", "zero", "exempt", "out-of-scope"},
+                    "Choose a supported tax treatment.")
+            r["effectiveFrom"] = valid_date(d.get("effectiveFrom") or "1900-01-01")
+            r["effectiveTo"] = valid_date(d["effectiveTo"]) if d.get("effectiveTo") else ""
+            require(not r["effectiveTo"] or r["effectiveTo"] >= r["effectiveFrom"],
+                    "Tax profile end date cannot precede its effective date.")
+            r["jurisdiction"] = text(d.get("jurisdiction", s["settings"].get("country", "")))
+            require((r["treatment"] == "standard" and r["rate"] > 0) or
+                    (r["treatment"] in {"zero", "exempt", "out-of-scope"} and r["rate"] == 0),
+                    "A standard treatment needs a positive rate; other treatments require a zero rate.")
         if collection == "customers":
             r.update(
                 email=text(d.get("email", "")),
@@ -1164,6 +1375,24 @@ def perform(s, action, d, actor):
             )
         if collection in {"contracts", "approvalPolicies", "automationRules"}:
             r["description"] = text(d.get("description", ""))
+        if collection == "automationRules":
+            trigger = d.get("trigger", "")
+            require(trigger in {"reorder", "po-conversion", "approval", "invoice-match"},
+                    "Choose a supported automation trigger.")
+            execution = d.get("execution", "suggest")
+            require(execution in {"suggest", "execute"}, "Choose suggest or execute mode.")
+            r.update(
+                trigger=trigger,
+                execution=execution,
+                enabled=d.get("enabled", True),
+                requiresHuman=d.get("requiresHuman", execution != "execute"),
+                maxAmount=amount(d.get("maxAmount", 0)),
+                version=int(r.get("version", 0)) + 1,
+                updatedBy=actor["id"],
+                updatedAt=datetime.now(ZoneInfo("UTC")).isoformat(),
+            )
+            require(isinstance(r["enabled"], bool) and isinstance(r["requiresHuman"], bool),
+                    "Automation rule flags must be true or false.")
         if collection == "approvalPolicies":
             from .approval_policy import configure
             configure(s, r, d)
@@ -1201,10 +1430,14 @@ def perform(s, action, d, actor):
         if 'reorderMethod' in d:
             require(d['reorderMethod'] in {'threshold', 'forecast'}, 'Choose threshold or forecast replenishment.')
             s['settings']['reorderMethod'] = d['reorderMethod']
-        for key in ["company", "address", "phone", "email", "taxId", "country", "legalEntityType", "industryTemplate", "taxRegistrationStatus", "currency", "timezone", "fiscalYearStart", "taxRegime"]:
+        if 'inventoryIssueMethod' in d:
+            require(d['inventoryIssueMethod'] in {'fifo', 'fefo'}, 'Choose FIFO or FEFO inventory issue method.')
+            s['settings']['inventoryIssueMethod'] = d['inventoryIssueMethod']
+        for key in ["company", "address", "phone", "email", "taxId", "country", "legalEntityType", "industryTemplate", "taxRegistrationStatus", "currency", "timezone", "fiscalYearStart", "taxRegime", "language"]:
             if key in d:
                 s["settings"][key] = text(d[key], key, key == "company")
         require(re.fullmatch(r"[A-Z]{3}", s["settings"]["currency"]), "Currency must be a three-letter ISO code.")
+        require(s["settings"]["language"] in {"en", "ar"}, "Language must be English or Arabic.")
         try:
             ZoneInfo(s["settings"]["timezone"])
         except Exception:
@@ -1221,10 +1454,12 @@ def perform(s, action, d, actor):
             and s["settings"]["currency"]
             and s["settings"]["taxRegime"]
         )
-        for key in ["autoPO", "autoApprove", "autoMatch", "autoReorder", "separation"]:
+        for key in ["autoPO", "autoApprove", "autoMatch", "autoReorder", "automationPaused", "separation", "aiProcessingConsent"]:
             if key in d:
                 require(isinstance(d[key], bool), "Boolean policy value required.")
                 s["settings"][key] = d[key]
+        if "automationExceptionOwner" in d:
+            s["settings"]["automationExceptionOwner"] = text(d["automationExceptionOwner"], "Exception owner")
         for key in [
             "limit",
             "financeThreshold",
@@ -1258,6 +1493,18 @@ def perform(s, action, d, actor):
             )
             s["settings"]["lockedThrough"] = d["lockedThrough"]
         r = {"id": "POLICY"}
+    elif action == "assignAutomationException":
+        require(actor["role"] == "admin", "Administrator access required.")
+        r = get(s, "automationExceptions", d.get("id"))
+        require(r["status"] == "Open", "Only open automation exceptions can be assigned.")
+        r.update(assignedTo=text(d.get("assignedTo"), "Exception owner", True), assignedBy=actor["id"],
+                 assignedAt=datetime.now(ZoneInfo("UTC")).isoformat())
+    elif action == "resolveAutomationException":
+        require(actor["role"] == "admin", "Administrator access required.")
+        r = get(s, "automationExceptions", d.get("id"))
+        require(r["status"] == "Open", "Automation exception is already resolved.")
+        r.update(status="Resolved", resolution=text(d.get("resolution"), "Resolution", True), resolvedBy=actor["id"],
+                 resolvedAt=datetime.now(ZoneInfo("UTC")).isoformat())
     elif action in {"saveDraft", "deleteDraft"}:
         require(allowed(actor, d.get("kind")), "Your role cannot save this voucher type.")
         key = actor["id"] + ":" + d["kind"] + ":" + d.get("record", "")
@@ -1294,6 +1541,7 @@ def perform(s, action, d, actor):
 
 def automation_plan(s):
     require(s["settings"]["mode"] == "automatic", "Switch to automatic mode first.")
+    require(not s["settings"].get("automationPaused", False), "Automation is paused by the emergency kill switch.")
     commands = []
     if s["settings"]["autoReorder"] and s['settings'].get('reorderMethod', 'threshold') == 'forecast':
         commands.extend(('forecastRequisition', {'item': r['item']})
@@ -1332,7 +1580,9 @@ def automation_plan(s):
                     )
                 )
     if s["settings"]["autoPO"]:
-        commands.extend(("convert", {"id": r["id"]}) for r in s["requisitions"] if r["status"] == "Approved")
+        sourcing = {x.get("requisition") for x in s["rfqs"] if x["status"] != "Closed"}
+        commands.extend(("convert", {"id": r["id"]}) for r in s["requisitions"]
+                        if r["status"] == "Approved" and r["id"] not in sourcing)
     if s["settings"]["autoApprove"]:
         for order in s["orders"]:
             from .approval_policy import automatic_allowed
@@ -1348,6 +1598,31 @@ def automation_plan(s):
             ):
                 commands.append(("match", {"id": invoice["id"]}))
     return commands
+
+
+def automation_preview(s):
+    """Return a side-effect-free automation simulation for the current policy."""
+    candidate = deepcopy(s)
+    was_automatic = candidate["settings"]["mode"] == "automatic"
+    if candidate["settings"].get("automationPaused", False):
+        return dict(executionAllowed=False, reason="Automation is paused by the emergency kill switch.", commands=[])
+    candidate["settings"]["mode"] = "automatic"
+    commands = automation_plan(candidate)
+    return dict(
+        executionAllowed=was_automatic,
+        reason="Ready to execute" if was_automatic else "Simulation only: switch to automatic mode before execution.",
+        commands=[dict(action=action, data=data) for action, data in commands],
+    )
+
+
+def record_automation_exception(s, action, reason, run_id="", assigned_to=""):
+    """Persist an accountable human-review item for automation failures."""
+    record = dict(id=identifier(s, "AEX"), status="Open", action=text(action, "Automation action", True),
+                  reason=text(reason, "Exception reason", True), runId=text(run_id, "Automation run"),
+                  assignedTo=text(assigned_to or s["settings"].get("automationExceptionOwner", ""), "Exception owner"),
+                  createdAt=datetime.now(ZoneInfo("UTC")).isoformat())
+    s["automationExceptions"].insert(0, record)
+    return record
 
 
 def procurement_insights(s, lookback_days=90):

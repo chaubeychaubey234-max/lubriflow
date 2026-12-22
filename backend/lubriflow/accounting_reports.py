@@ -57,17 +57,17 @@ def extended_reports(s, start, end):
                     party=inv[side],
                     due=inv["due"],
                     currency=inv.get("currency", s["settings"]["currency"]),
-                    balance=money(outstanding),
+                    balance=float(outstanding),
                     baseBalance=money(invoice_carrying_base(s, inv, side, end)),
                     daysOverdue=max(days, 0),
                     bucket=bucket,
                 )
             )
-    ledger = []
+    drilldown = []
     for j in sorted(s["journal"], key=lambda j: (j["date"], j["id"])):
         if start <= j["date"] <= end:
             for i, line in enumerate(j["entries"]):
-                ledger.append(
+                drilldown.append(
                     dict(
                         id=j["id"] + "/" + str(i),
                         journal=j["id"],
@@ -187,7 +187,7 @@ def extended_reports(s, start, end):
             )
         )
     if s["settings"].get("perpetualAccounting"):
-        opening = sum(
+        inventory_opening = sum(
             (
                 dec(l.get("debit", 0)) - dec(l.get("credit", 0))
                 for j in s["journal"]
@@ -198,7 +198,7 @@ def extended_reports(s, start, end):
             dec(0),
         )
         subledger = (
-            opening
+            inventory_opening
             + sum(
                 (dec(m["value"]) * (1 if m["qty"] > 0 else -1) for m in s["stockMoves"] if m["date"] <= end),
                 dec(0),
@@ -217,7 +217,7 @@ def extended_reports(s, start, end):
     return dict(
         reconciliation=reconciliation,
         ageing=ageing,
-        ledgerDrilldown=ledger,
+        ledgerDrilldown=drilldown,
         budgetPerformance=budgets,
         cashFlow=dict(
             opening=money(opening),
@@ -228,7 +228,7 @@ def extended_reports(s, start, end):
             entries=flow,
         ),
         advances=[
-            dict(**f, unallocated=money(remaining_funds(s, f, end)))
+            dict(**f, unallocated=float(remaining_funds(s, f, end)))
             for f in s["partyFunds"]
             if f["date"] <= end
         ],

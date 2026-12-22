@@ -1,14 +1,23 @@
+"""Schedule company routines and process approved work in independent transactions."""
+
 import argparse
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from sqlalchemy import select
+
 from langgraph.checkpoint.postgres import PostgresSaver
+from sqlalchemy import select
+
+from .agent_mail import monitor_once
+from .approval_policy import escalation_once
+from .assist import order_once
+from .automation import build_graph
 from .config import settings
 from .db import Session
-from .models import AutomationRun, Tenant, now
-from .automation import build_graph
+from .finance_scheduler import finance_once
 from .message_delivery import messaging_once, poll_whatsapp
+from .models import AutomationRun, Tenant, now
 
 logger = logging.getLogger("lubriflow.worker")
 
@@ -20,7 +29,9 @@ def schedule():
         ).all()
         for tenant in tenants:
             tenant.next_run = now() + timedelta(minutes=5)
-            if tenant.settings.get("mode") == "automatic":
+            if tenant.settings.get("mode") == "automatic" and not tenant.settings.get(
+                "automationPaused", False
+            ):
                 active = db.scalar(
                     select(AutomationRun).where(
                         AutomationRun.tenant_id == tenant.id, AutomationRun.status.in_(["Queued", "Running"])
@@ -63,24 +74,37 @@ def work_once(graph):
     return True
 
 
+def process_cycle(graph):
+    """Run each queue once so delegated work cannot starve routine jobs."""
+    schedule()
+    escalation_once()
+    delegated = order_once()
+    order_once(resume=True)
+    routine = work_once(graph)
+    finance_once()
+    messaging_once()
+    poll_whatsapp()
+    return routine or delegated
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
     uri = settings().database_url.replace("postgresql+psycopg://", "postgresql://")
-    with PostgresSaver.from_conn_string(uri) as saver:
+    with PostgresSaver.from_conn_string(uri) as saver, ThreadPoolExecutor(max_workers=1) as mailbox:
         saver.setup()
         graph = build_graph(saver)
+        pending = None
         while True:
-            schedule()
-            from .approval_policy import escalation_once
-            escalation_once()
-            did_work = work_once(graph)
-            from .finance_scheduler import finance_once
-            finance_once()
-            messaging_once()
-            poll_whatsapp()
+            if settings().quote_mail_monitor and (pending is None or pending.done()):
+                if pending and pending.exception():
+                    logger.error("Quotation monitor failed. Check database and mailbox settings.")
+                pending = mailbox.submit(monitor_once)
+                if args.once:
+                    pending.result()
+            did_work = process_cycle(graph)
             if args.once:
                 return
             if not did_work:

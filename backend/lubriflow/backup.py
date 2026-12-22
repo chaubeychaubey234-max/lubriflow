@@ -1,3 +1,5 @@
+"""Company backup and import routes. For full database recovery see disaster_recovery.py."""
+
 import base64
 import hashlib
 import json
@@ -35,11 +37,38 @@ def cipher(passphrase, salt):
     return Fernet(base64.urlsafe_b64encode(key))
 
 
+def validate_proposal(s, proposal):
+    allocations = proposal.get("lines")
+    require(isinstance(allocations, list) and allocations, "Missing payment allocations.")
+    get(s, "ledgers", proposal["bankLedger"])
+    seen = set()
+    total = dec(0)
+    for allocation in allocations:
+        require(isinstance(allocation, dict), "Invalid payment allocation.")
+        collection = allocation.get("collection", "invoices")
+        require(collection in ("invoices", "accountingDocuments"), "Invalid invoice collection.")
+        invoice = get(s, collection, allocation["invoice"])
+        key = (collection, invoice["id"])
+        require(key not in seen, "Duplicate payment allocation.")
+        seen.add(key)
+        require(invoice.get("supplier") and invoice["supplier"] == allocation["supplier"],
+                "Payment allocation supplier mismatch.")
+        require(invoice.get("currency", s["settings"]["currency"]) == proposal["currency"]
+                and allocation.get("currency", proposal["currency"]) == proposal["currency"],
+                "Payment allocation currency mismatch.")
+        amount = dec(allocation["amount"])
+        require(0 < amount <= dec(invoice["amount"]), "Invalid payment allocation amount.")
+        total += amount
+    require(total == dec(proposal["total"]), "Payment proposal total mismatch.")
+
+
 def validate(s):
     require(s.get("version") == 4, "Unsupported backup version.")
     # Backups predating messaging have no outbox or RFQ records.
     s.setdefault("communications", [])
     s.setdefault("rfqs", [])
+    for name in ("paymentProposals", "automationExceptions", "settingsChangeRequests"):
+        s.setdefault(name, [])
     for name in ("stockPositions", "stockCounts", "reservations", "landedCosts", "salesQuotes", "salesReturns", "customerCredits", "boms", "productionOrders"):
         s.setdefault(name, [])
     for name in "accountingDocuments bankFxMovements voucherTypes projects financeBudgets partyFunds fundAllocations fundRefunds financeSchedules fxRevaluations".split():
@@ -53,8 +82,10 @@ def validate(s):
                 "Duplicate or invalid identifier.",
             )
             ids.add(r["id"])
-            if "lines" in r:
-                lines(s, r["lines"])
+            if collection == "paymentProposals":
+                validate_proposal(s, r)
+            elif "lines" in r:
+                lines(s, r["lines"], currency=r.get("currency"))
     from .accounting import validate_accounting
     validate_accounting(s)
     for item in s["items"]:

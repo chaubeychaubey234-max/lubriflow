@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, FormEvent } from "react";
+import QRCode from "qrcode";
 
 async function request(path: string, body?: Record<string, string>) {
   const response = await fetch("/api/auth/mfa" + path, {
@@ -27,6 +28,16 @@ export default function AccountSecurity() {
     recovery_remaining: number;
   } | null>(null);
   const [secret, setSecret] = useState("");
+  const [uri, setUri] = useState("");
+  const [qr, setQr] = useState("");
+  useEffect(() => {
+    let active = true;
+    setQr("");
+    if (uri) QRCode.toDataURL(uri, { width: 256, margin: 4 }).then((image) => {
+      if (active) setQr(image);
+    }).catch(() => { if (active) setMessage("Use the manual setup key below to continue."); });
+    return () => { active = false; };
+  }, [uri]);
   const [codes, setCodes] = useState<string[]>([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -44,7 +55,6 @@ export default function AccountSecurity() {
     const action = String(data.get("action") || (secret ? "confirm" : "begin"));
     setBusy(true);
     setMessage("");
-    setCodes([]);
     try {
       const result = await request("/" + action, {
         password: String(data.get("password") || ""),
@@ -52,6 +62,7 @@ export default function AccountSecurity() {
       });
       form.reset();
       setSecret(result.secret || "");
+      setUri(result.uri || "");
       setCodes(result.recovery_codes || []);
       setStatus(await request(""));
       setMessage(
@@ -70,8 +81,9 @@ export default function AccountSecurity() {
     <section className="panel">
       <h2>Two-step verification</h2>
       <p>
-        Use an authenticator app to protect your account. Setup expires after
-        ten minutes.
+        Enter your current password and choose Set up authenticator. Scan the QR
+        code in your authenticator app, then enter your password again and the
+        six-digit code from the app to confirm. Setup expires after ten minutes.
       </p>
       {message && (
         <p role="status" className="notice">
@@ -93,8 +105,9 @@ export default function AccountSecurity() {
       )}
       {secret && (
         <div className="notice">
+          {qr && <img src={qr} width={256} height={256} alt="Scan this private QR code with your authenticator app" />}
           <p>
-            In your authenticator app, add a time-based account named LubriFlow
+            For manual setup, add a time-based account named LubriFlow
             using this private setup key:
           </p>
           <code style={{ overflowWrap: "anywhere" }}>{secret}</code>
@@ -116,6 +129,7 @@ export default function AccountSecurity() {
           </button>
         </div>
       )}
+      {status?.enabled && codes.length === 0 && <p>Two-step verification is enabled. If this is your first setup, choose Continue after setup to open your workspace.</p>}
       {status?.available && (
         <form onSubmit={submit}>
           <div className="grid">
@@ -134,6 +148,7 @@ export default function AccountSecurity() {
                 Authenticator or recovery code
                 <input
                   name="code"
+                  type="password"
                   required
                   maxLength={100}
                   autoComplete="one-time-code"
@@ -166,6 +181,7 @@ export default function AccountSecurity() {
               disabled={busy}
               onClick={() => {
                 setSecret("");
+                setUri("");
                 setMessage("");
               }}
             >

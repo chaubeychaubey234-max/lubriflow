@@ -64,10 +64,14 @@ def render(s, purpose, source):
         summary.append(detail)
     body = f'{heading}: {source["id"]}\nFrom: {s["settings"]["company"]}\nSupplier: {supplier["name"]}\nDue: {source["due"]}\n' + "\n".join(summary)
     if purpose == "po":
-        body += f'\nCurrency: {s["settings"]["currency"]}\nTotal: {totals(source)["total"]}\nDelivery address: {source.get("deliveryAddress", "")}\nPayment terms: {source.get("paymentTerms", "")}\nPlease acknowledge this order.'
+        body += f'\nCurrency: {source.get("currency") or s["settings"]["currency"]}\nTotal: {totals(source)["total"]}\nDelivery address: {source.get("deliveryAddress", "")}\nPayment terms: {source.get("paymentTerms", "")}\nPlease acknowledge this order.'
     else:
         body += "\nPlease reply with your quotation or delivery update, referencing the document number."
     body += "\n" + source.get("note", "")
+    if purpose == "rfq" and policy(s)["channel"] == "email":
+        body += "\nFor automatic quote review, keep the invitation ID in the subject. Reply with only these lines, replacing placeholders. Prices exclude tax."
+        body += "\nCurrency: " + s["settings"]["currency"] + "\nValid: YYYY-MM-DD\nLead days: N\nPayment days: N\nFreight: amount\nTax: percent"
+        body += "".join("\n"+line["item"]+": unit-price" for line in source["lines"])
     require(len(body) <= 20000, "Message is too long. Reduce the document notes or line count.")
     return heading + " " + source["id"], body
 
@@ -133,7 +137,15 @@ def message_action(s, action, d, actor):
         require(qualified(supplier), "Choose a currently qualified supplier.")
         due = valid_date(d.get("due"))
         require(due >= today(), "RFQ deadline cannot be in the past.")
-        r = dict(id=identifier(s, "REQQUOTE"), supplier=supplier["id"], due=due, date=today(), lines=lines(s, d.get("lines")), status="Open", note=text(d.get("note", "")))
+        r = dict(id=identifier(s, "REQQUOTE"), supplier=supplier["id"], due=due, date=today(), lines=lines(s, d.get("lines"), today()), status="Open", note=text(d.get("note", "")))
+        if d.get("requisition"):
+            source = get(s, "requisitions", d["requisition"])
+            require(source["status"] == "Approved" and not any(
+                x.get("requisition") == source["id"] and x["supplier"] == supplier["id"] and x["status"] != "Closed" for x in s["rfqs"]
+            ), "Choose an approved request without an active RFQ for this supplier.")
+            require({l["item"]:l["qty"] for l in source["lines"]} == {l["item"]:l["qty"] for l in r["lines"]},
+                    "RFQ quantities must match the approved requisition.")
+            r["requisition"] = source["id"]
         s["rfqs"].insert(0, r)
         return r
     if action == "closeRFQ":
@@ -163,7 +175,7 @@ def validate_send(s, message):
 
 def plan_messages(s):
     from .domain import RuleError
-    if s["settings"]["mode"] != "automatic" or not policy(s)["enabled"]:
+    if s["settings"].get("automationPaused") or s["settings"]["mode"] != "automatic" or not policy(s)["enabled"]:
         return
     p = policy(s)
     for purpose, records in [("rfq", s["rfqs"]), ("po", s["orders"]), ("rfqReminder", s["rfqs"]), ("ackReminder", s["orders"]), ("deliveryChase", s["orders"])]:
