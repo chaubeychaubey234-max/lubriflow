@@ -14,7 +14,11 @@ const { chromium } = require("playwright-core"),
       p.setDefaultTimeout(6500);
       roles.add(role);
       const started = Date.now();
-      await p.goto("http://127.0.0.1:3317");
+      await p.goto(
+        process.env.APP_ORIGIN === "http://127.0.0.1:3321"
+          ? process.env.APP_ORIGIN
+          : "http://127.0.0.1:3317",
+      );
       await p.locator("[name=email]").fill(email);
       await p.locator("[name=password]").fill(password);
       await p.getByRole("button", { name: "Sign in" }).click();
@@ -29,6 +33,21 @@ const { chromium } = require("playwright-core"),
         });
       console.log("FIRST_LINK_MS", role, Date.now() - started);
       if (role === "buyer") {
+        const queue = p
+          .locator("details")
+          .filter({ has: p.locator(".lf-queue-line") })
+          .first();
+        await queue.locator("summary").first().click();
+        const notice = p.locator(".lf-queue-line").first();
+        await notice.locator("summary").click();
+        await notice
+          .getByRole("button", { name: /Take ownership|تولي المتابعة/ })
+          .click();
+        await notice
+          .locator("summary")
+          .filter({ hasText: /Assigned to me|مسندة إلي/ })
+          .waitFor();
+        console.log("PASS buyer takes ownership");
         let attempts = 0;
         await p.route("**/api/assist/orders?*", (route) =>
           ++attempts === 1 ? route.abort() : route.continue(),
@@ -127,6 +146,68 @@ const { chromium } = require("playwright-core"),
           .getByRole("button", { name: "Financial books", exact: true })
           .click();
         await p.locator(".toolbar").first().waitFor();
+        if (role === "finance") {
+          await p.locator(".lf-trigger").first().click();
+          const request = p
+            .locator(".lf-assistant")
+            .getByLabel("Describe a task");
+          await request.fill("Prepare payments except for Atlas Tools");
+          await request.press("Enter");
+          await p.getByText(/Choose an action explicitly/).waitFor();
+          await request.fill("Prepare payments for Dune Packaging");
+          await request.press("Enter");
+          await p
+            .getByText(/Proposal only. Requires independent approval/)
+            .waitFor();
+          await p.keyboard.press("Escape");
+          console.log(
+            "PASS constrained payment request, cancellation and unsupported restriction",
+          );
+          const cash = p.locator(".cash-review");
+          await cash.getByText("Review cash outlook", { exact: true }).click();
+          await cash
+            .getByText("Select earliest eligible", { exact: true })
+            .click();
+          await cash
+            .getByText("Preview payment proposal", { exact: true })
+            .click();
+          await cash
+            .getByText("Confirm proposal for review", { exact: true })
+            .click();
+          await cash.getByText(/Saved for independent review/).waitFor();
+          await cash.getByText("Review cash outlook", { exact: true }).click();
+          await cash
+            .locator("summary")
+            .filter({ hasText: /PP-/ })
+            .first()
+            .waitFor();
+          console.log("PASS finance proposal preview, confirm and reload");
+          const assist = p.locator(".lf-assistant");
+          await p.locator(".lf-trigger").first().click();
+          const ask = assist.getByLabel("Describe a task");
+          await ask.fill("Explain invoice differences");
+          await ask.press("Enter");
+          await assist.getByText("Refresh checks", { exact: true }).waitFor();
+          await assist
+            .locator("summary")
+            .filter({ hasText: "Review required" })
+            .first()
+            .click();
+          await assist
+            .getByText(/Net unit price/)
+            .first()
+            .waitFor();
+          await assist.getByText("All actions", { exact: true }).click();
+          await ask.fill("Show cash forecast");
+          await ask.press("Enter");
+          await assist.getByText("Refresh outlook", { exact: true }).waitFor();
+          await p.keyboard.press("Escape");
+          console.log(
+            "PASS finance assistant invoice evidence and cash forecast",
+          );
+          await admin.reload();
+          await admin.locator(".locale-select select").waitFor();
+        }
         for (const lang of ["en", "ar"]) {
           if (lang === "ar") {
             await admin.locator(".locale-select select").selectOption("ar");

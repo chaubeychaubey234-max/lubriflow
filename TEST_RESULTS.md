@@ -1,6 +1,6 @@
 # Verification record for the review branch
 
-All runs used synthetic data. Baseline f88cfe5 passed 320 backend and six frontend tests. The reviewed tree passed 718 backend tests in 29.89 seconds, six Node tests, Ruff, TypeScript and the production frontend build. The backend count includes 352 parameterized deterministic instructions. It is not a count of independent product features.
+All runs used synthetic data. Baseline f88cfe5 passed 320 backend and six frontend tests. The reviewed tree passed 734 backend tests in 39.40 seconds, six Node tests, Ruff, TypeScript and the production frontend build. The backend count includes 352 parameterized deterministic instructions. It is not a count of independent product features.
 
 ## Browser
 
@@ -41,4 +41,12 @@ The database harness creates temporary socket-only PostgreSQL clusters, suppress
 
 ## Overdue-order follow-up
 
-The 718 total includes 12 delivery review tests. English and Arabic scenarios preview one synthetic overdue order, check no new communication before confirmation, confirm twice, verify a single queued reminder and reject stale follow-up context. Ten negative cases exercise invalid or conflicting selections. Chrome additionally opened the buyer review, checked that preview was disabled with nothing selected and cleared the review. No supplier was contacted.
+The 734 total includes 12 delivery review tests. English and Arabic scenarios preview one synthetic overdue order, check no new communication before confirmation, confirm twice, verify a single queued reminder and reject stale follow-up context. Ten negative cases exercise invalid or conflicting selections. Chrome additionally opened the buyer review, checked that preview was disabled with nothing selected and cleared the review. No supplier was contacted.
+
+## Finance and queue increment
+
+The finance review adds 16 backend cases since b43c259. Coverage includes exact supplier instructions in English and Arabic, payments against reserved invoices, duplicate confirmation, partial credits, allocations, reversals, transaction-currency precision, restricted queue ownership, role restrictions, match evidence and a bank search that must stay manual. Separate JPY, AED and KWD scenarios validate CSV imports, manual statements and grouped totals. Single, grouped and split matches reject incompatible currencies without saving partial results.
+
+The final isolated Chrome run passed all 12 existing workflows and six additional checks in the role runner. They covered buyer ownership, polling recovery, clearing an overdue review, restricted payment input and exiting a preview, a pending proposal after confirmation and reload, and invoice evidence plus the cash outlook in Assist. All eight roles completed the navigation checks. The finance screen was checked in English and Arabic. Browser coverage does not establish the correctness of every report row, print format or translated error. A stale admin tab correctly rejected a language update after finance saved a proposal. The test now refreshes that tab before changing company settings.
+
+With another review site already running, build with API_INTERNAL_URL=http://127.0.0.1:58323 and run the browser harness with both --browser and --alternate. It binds the frontend to 127.0.0.1:3321. The ordinary commands above use the original port pair.

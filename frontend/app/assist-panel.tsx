@@ -1,4 +1,6 @@
 import { StockPicker, QuotationInbox, JobControls } from "./agent-review";
+import { InvoiceEvidence } from "./invoice-checks";
+import CashReview from "./cash-review";
 import { procurementExamples } from "./agent-examples";
 import { useOrderHistory } from "./use-order-history";
 import { useState, useEffect, useMemo } from "react";
@@ -30,6 +32,8 @@ import { pages, localDate } from "./forms";
 import { ready, suggestActions } from "./local-planner";
 import { arabicLabel } from "./arabic";
 type Props = {
+  revision: number;
+  download: (name: string, rows: Row[]) => void;
   scope: string;
   page: string;
   launch: Launch | null;
@@ -53,6 +57,8 @@ export default function AssistPanel({
   state,
   ar,
   reviewInvoice,
+  revision,
+  download,
   scope,
   page,
   launch,
@@ -159,6 +165,7 @@ export default function AssistPanel({
     rows: Row[];
     collection: string;
   } | null>(null);
+  const [diagnostics, inspect] = useState<Row | null>(null);
   const [taskKey, setTask] = useState("");
   const [selected, pick] = useState<string[]>([]);
   const [blocked, setBlocked] = useState<Row[]>([]);
@@ -238,6 +245,7 @@ export default function AssistPanel({
     return [...matches, ...list.slice(0, 12)];
   }, [options, query, page, tab, state]);
   function reset() {
+    inspect(null);
     suggest([]);
     review(null);
     compare(null);
@@ -300,6 +308,55 @@ export default function AssistPanel({
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
   }, [open, busy]);
+  async function submitSearch() {
+    if (busy) return;
+    const request = query.trim();
+    if (!request) return;
+    if (
+      ["admin", "finance"].includes(role) &&
+      /^(?:(?:prepare|draft) (?:due )?payments for|جهز دفعات المورد) /i.test(
+        request,
+      )
+    ) {
+      reset();
+      working(true);
+      setDelivery(null);
+      try {
+        const result = await api("/assist/cash/instruction", {
+          instruction: request,
+          revision,
+        });
+        setTask("payments");
+        pick(["scoped"]);
+        review(result);
+      } catch (e) {
+        notify((e as Error).message);
+      } finally {
+        working(false);
+      }
+      return;
+    }
+    const intent = interpret(request, options);
+    if (intent) {
+      await choose(intent, request);
+      return;
+    }
+    const exact = available.filter(
+      (c) =>
+        c.kind === "record" &&
+        c.row?.id?.toLowerCase() === request.toLowerCase(),
+    );
+    if (exact.length === 1) {
+      await choose(exact[0]);
+      return;
+    }
+    notify(
+      text(
+        "Choose an action explicitly or clarify your request. Nothing was prepared.",
+        "اختر إجراءً أو وضح طلبك. لم يتم إعداد أي إجراء.",
+      ),
+    );
+  }
   async function choose(c: Choice, request = query) {
     if (busy) return;
     if (c.kind === "task") {
@@ -456,6 +513,11 @@ export default function AssistPanel({
             );
           return;
         }
+        if (task === "cashReview") return;
+        if (task === "invoiceChecks") {
+          inspect(await api("/assist/invoice-checks"));
+          return;
+        }
         if (task === "ocr") {
           const result = await api("/ocr");
           const ready = result.jobs.filter(
@@ -526,7 +588,13 @@ export default function AssistPanel({
   const active = options.find((c) => c.kind === "task" && c.key === taskKey);
   const dirty =
     plan && taskKey !== "routeOrders" && selected.length !== plan.steps.length;
-  const catalog = !plan && !answer && !documents.length && !comparisons;
+  const catalog =
+    !diagnostics &&
+    taskKey !== "cashReview" &&
+    !plan &&
+    !answer &&
+    !documents.length &&
+    !comparisons;
   const actionNames: Record<string, string> = {
     quote: text("Record supplier quotation", "تسجيل عرض المورد"),
     afterApproval: text(
@@ -1202,11 +1270,27 @@ export default function AssistPanel({
                         setBlocked([]);
                       }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" && available[0])
-                          void choose(available[0]);
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          void submitSearch();
+                        }
                       }}
                     />
                   </div>
+                  {["admin", "finance"].includes(role) && (
+                    <p className="lf-helper">
+                      {text(
+                        "Try “Show cash forecast”, “Explain invoice differences” or “Prepare payments for” followed by an exact supplier name or ID.",
+                        "جرب «اعرض توقعات النقد» أو «شرح فروقات الفواتير» أو «جهز دفعات المورد» ثم الاسم أو الرقم.",
+                      )}
+                      <button
+                        disabled={busy || !query.trim()}
+                        onClick={submitSearch}
+                      >
+                        {text("Review request", "مراجعة الطلب")}
+                      </button>
+                    </p>
+                  )}
                   <p className="lf-helper">
                     {text(
                       "Try “buy 20 units of Cartons” or “which orders are late?” Review every suggestion before saving.",
@@ -1450,6 +1534,65 @@ export default function AssistPanel({
                 </>
               )}
               {active && !catalog && <h3>{active.label}</h3>}
+              {taskKey === "cashReview" && (
+                <CashReview
+                  initial
+                  ar={ar}
+                  revision={revision}
+                  company={state.settings.company}
+                  api={api}
+                  refresh={refresh}
+                  download={download}
+                />
+              )}
+              {diagnostics && (
+                <section>
+                  <p>
+                    {text(
+                      "Read-only checks. Expand a bill to inspect its sources. Matching never posts or pays a bill.",
+                      "فحص للقراءة فقط. افتح الفاتورة لمراجعة مصادرها. لا تقوم المطابقة بالترحيل أو الدفع.",
+                    )}
+                  </p>
+                  <button disabled={busy} onClick={() => run("invoiceChecks")}>
+                    {text("Refresh checks", "تحديث الفحص")}
+                  </button>
+                  {diagnostics.revision !== revision ? (
+                    <p>
+                      {text(
+                        "Refresh changed records.",
+                        "حدث السجلات المتغيرة.",
+                      )}
+                    </p>
+                  ) : (
+                    <>
+                      <p>
+                        {diagnostics.rows.length} ·{" "}
+                        {text("Need review", "تحتاج مراجعة")}{" "}
+                        {
+                          diagnostics.rows.filter((r: Row) => r.errors.length)
+                            .length
+                        }
+                      </p>
+                      {diagnostics.rows.some((r: Row) => r.needsRefresh) && (
+                        <button disabled={busy} onClick={() => run("match")}>
+                          {text(
+                            "Preview updated matches",
+                            "معاينة المطابقات المحدثة",
+                          )}
+                        </button>
+                      )}
+                      {diagnostics.rows.map((r: Row) => (
+                        <InvoiceEvidence
+                          key={r.invoice}
+                          r={r}
+                          ar={ar}
+                          open={openRecord}
+                        />
+                      ))}
+                    </>
+                  )}
+                </section>
+              )}
               {taskKey === "rfqDraft" && plan && (
                 <p>
                   {text(
@@ -1552,16 +1695,38 @@ export default function AssistPanel({
                       <p>
                         {plan.original} {plan.attached}
                       </p>
-                      {text("Recipients", "المستلمون")}{" "}
-                      {
-                        new Set(
-                          plan.steps
-                            .flatMap((s: Row) =>
-                              s.effects.map((e: Row) => e.recipient),
-                            )
-                            .filter(Boolean),
-                        ).size
-                      }
+                      {plan.scopeRows ? (
+                        <>
+                          <p>
+                            {text(
+                              "Proposal only. Requires independent approval. No bank transfer.",
+                              "مقترح فقط. يتطلب موافقة مستقلة دون تحويل مصرفي.",
+                            )}
+                          </p>
+                          {plan.scopeRows.map((r: Row) => (
+                            <p key={r.key}>
+                              {r.name} · {r.id} · {r.number} · {r.due} ·{" "}
+                              <bdi dir="ltr">
+                                {r.gross} − {r.applied} = {r.balance}{" "}
+                                {r.currency}
+                              </bdi>
+                            </p>
+                          ))}
+                        </>
+                      ) : (
+                        <>
+                          {text("Recipients", "المستلمون")}{" "}
+                          {
+                            new Set(
+                              plan.steps
+                                .flatMap((s: Row) =>
+                                  s.effects.map((e: Row) => e.recipient),
+                                )
+                                .filter(Boolean),
+                            ).size
+                          }
+                        </>
+                      )}
                     </section>
                   )}
                   {plan.eligible != null && (
@@ -1661,6 +1826,13 @@ export default function AssistPanel({
                           {step.task} · {text("Step ", "الخطوة ")}
                           {i + 1}
                         </small>
+                      )}
+                      {step.evidence && (
+                        <InvoiceEvidence
+                          r={step.evidence}
+                          ar={ar}
+                          open={openRecord}
+                        />
                       )}
                       {step.action === "quote" && (
                         <p>

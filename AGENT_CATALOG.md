@@ -24,3 +24,7 @@ Use [permissions](ROLE_PERMISSION_MATRIX.md) and [workflows](BUSINESS_WORKFLOWS.
 ### Scoped delivery follow-ups
 
 The procurement planner also handles “Show overdue orders”, “Only from [supplier]” and “Remind them” within one review. The user selects up to ten current orders. The final turn invokes the existing delivery-chase planner, which checks outstanding quantity, qualification, consent, initial delivery and reminder intervals. The user must confirm before the worker runs. See [buyer walkthrough](BUSINESS_WORKFLOWS.md).
+
+### Finance review
+
+Assist now supports an invoice-based cash outlook, payment proposal preparation for a named supplier and a read-only invoice discrepancy review. Source records, calculations and preview controls are available in English and Arabic. These actions use deterministic services with existing authentication, revision and confirmation checks. They add no external model, bank service or authority to transfer funds. See the [worked examples](BUSINESS_WORKFLOWS.md).

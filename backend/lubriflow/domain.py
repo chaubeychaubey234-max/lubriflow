@@ -336,7 +336,7 @@ def balance(s, invoice):
     )
 
 
-def match(s, invoice):
+def match(s, invoice, evidence=None):
     po = get(s, "orders", invoice["po"])
     errors = []
     if po["status"] not in ACTIVE_PO:
@@ -353,18 +353,34 @@ def match(s, invoice):
             errors.append("Price differs from PO")
         if line.get("taxRate", invoice["tax"]) != pl.get("taxRate", po["tax"]):
             errors.append("Tax differs from PO")
-        if (
-            billed(s, po["id"], line["item"], invoice["id"], True)
-            - credited(s, po["id"], line["item"])
-            + line["qty"]
-            > received(s, po["id"], line["item"]) + 0.000001
-        ):
+        prior = dec(billed(s, po["id"], line["item"], invoice["id"], True))
+        credits = dec(credited(s, po["id"], line["item"]))
+        accepted = dec(received(s, po["id"], line["item"]))
+        available = accepted - prior + credits
+        if evidence is not None:
+            evidence.setdefault("lines", []).append(dict(
+                item=line["item"], ordered=effective(pl), accepted=str(accepted), prior=str(prior),
+                credited=str(credits), available=str(available), requested=str(line["qty"]),
+                shortage=str(max(dec(line["qty"])-available,dec(0))),
+                poPrice=str(rate(pl)), billPrice=str(rate(line)),
+                priceDifference=str(rate(line)-rate(pl)), allowedDifference=str(rate(pl)*dec(s["settings"]["priceTolerance"])/100),
+                poTax=pl.get("taxRate",po["tax"]), billTax=line.get("taxRate",invoice["tax"]),
+            ))
+        if dec(line["qty"]) > available + dec("0.000001"):
             errors.append("Accepted receipt quantity is insufficient")
     freight = sum(
         dec(i.get("freight", 0)) for i in s["invoices"] if i["po"] == po["id"] and i["status"] != "Void"
     )
     if freight > dec(po["freight"]):
         errors.append("Cumulative freight exceeds approved PO freight")
+    if evidence is not None:
+        evidence.update(po=po["id"], invoice=invoice["id"], supplier=po["supplier"],
+            currency=invoice.get("currency") or s["settings"]["currency"],
+            calculated=totals(invoice)["total"], declared=invoice["amount"],
+            tolerance=s["settings"]["invoiceTolerance"], freight=str(freight), approvedFreight=po["freight"],
+            receipts=[dict(id=r["id"],status=r["status"]) for r in s["receipts"] if r["po"]==po["id"]],
+            returns=[r["id"] for r in s["returns"] if r["po"]==po["id"]],
+            errors=list(dict.fromkeys(errors)))
     return "; ".join(dict.fromkeys(errors))
 
 

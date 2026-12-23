@@ -19,7 +19,9 @@ from .agent_mail import routes as quote_routes
 from .agent_model import routes as model_routes
 from .auth import actor, role, staff
 from .bank_import import suggestions
+from .finance import recorded_currency
 from .company_access import company_role
+from .cash_review import ProposalSelection, PaymentInstruction, interpret_payment, outlook, proposal
 from .config import settings
 from .db import Session, database
 from .domain import (
@@ -34,6 +36,8 @@ from .domain import (
     require,
     today,
     valid_date,
+    match,
+    get,
 )
 from .history import Movements, Settlements, groups, replay
 from .job_history import history, recovery
@@ -129,11 +133,11 @@ def bank_matches(state):
         if row.get("currency", currency) != currency:
             continue
         result = suggestions(state, row["id"])
-        if result["ambiguous"] or len(result["exactCandidates"]) != 1:
+        if result["searchLimited"] or result["ambiguous"] or len(result["exactCandidates"]) != 1:
             continue
         candidate = result["exactCandidates"][0]
         voucher = next(v for v in state[candidate["collection"]] if v["id"] == candidate["transaction"])
-        if voucher.get("currency", base_currency) != currency:
+        if recorded_currency(state,voucher)!=currency:
             continue
         if candidate["exactReference"] and candidate["date"] == row["date"]:
             matches.append(
@@ -350,6 +354,53 @@ def perform_step(state, action, data, identity):
     return effects
 
 
+@router.get("/invoice-checks")
+def invoice_checks(user=Depends(staff), db=Depends(database)):
+    role(user, "admin", "finance")
+    tenant = tenant_lock(db, user.tenant_id, read_only=True)
+    state = load(db, tenant)
+    rows = []
+    for bill in state["invoices"]:
+        if bill["status"] not in {"Exception", "Matched", "Pending match"}:
+            continue
+        evidence = dict(number=bill["number"], due=bill["due"], status=bill["status"])
+        reason = match(state, bill, evidence)
+        evidence["needsRefresh"] = bill["status"] == "Pending match" or reason != bill.get("reason", "")
+        rows.append(evidence)
+    return dict(
+        rows=sorted(rows, key=lambda r: (not r["errors"], r["due"], r["invoice"])), revision=tenant.revision
+    )
+
+
+@router.get("/cash")
+def cash_report(user=Depends(staff), db=Depends(database)):
+    role(user, "admin", "finance")
+    tenant = tenant_lock(db, user.tenant_id, read_only=True)
+    return dict(company=tenant.id, revision=tenant.revision, **outlook(load(db, tenant), today()))
+
+
+@router.post("/cash/instruction")
+def payment_instruction(body: PaymentInstruction, user=Depends(staff), db=Depends(database)):
+    role(user, "admin", "finance")
+    tenant = tenant_lock(db, user.tenant_id)
+    state = load(db, tenant)
+    selection, rows = interpret_payment(state, tenant, body)
+    data = proposal(state, tenant, selection)
+    effects = perform_step(state, "paymentProposal", data, actor(user))
+    result = store_preview(db, tenant, user, [dict(action="paymentProposal", data=data, effects=effects)])
+    return dict(**result, scopeRows=rows, original=body.instruction)
+
+
+@router.post("/cash/preview")
+def cash_preview(body: ProposalSelection, user=Depends(staff), db=Depends(database)):
+    role(user, "admin", "finance")
+    tenant = tenant_lock(db, user.tenant_id)
+    state = load(db, tenant)
+    data = proposal(state, tenant, body)
+    effects = perform_step(state, "paymentProposal", data, actor(user))
+    return store_preview(db, tenant, user, [dict(action="paymentProposal", data=data, effects=effects)])
+
+
 @router.post("/plans")
 def prepare(body: Request, user=Depends(staff), db=Depends(database)):
     tenant = tenant_lock(db, user.tenant_id)
@@ -414,7 +465,11 @@ def prepare(body: Request, user=Depends(staff), db=Depends(database)):
                 dict(action=action, reference=data.get("id") or data.get("note") or action, reason=str(exc))
             )
             continue
-        steps.append(dict(action=action, data=data, effects=effects, token=token))
+        step = dict(action=action, data=data, effects=effects, token=token)
+        if action == "match":
+            step["evidence"] = {}
+            match(state, get(state, "invoices", data["id"]), step["evidence"])
+        steps.append(step)
     require(not selected or len(steps) == len(selected), "Selection changed. Prepare a new preview.")
     summary = dict(
         counts=counts,

@@ -61,6 +61,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/lubriflow/automation.py`](../backend/lubriflow/automation.py)
 - [`backend/lubriflow/backup.py`](../backend/lubriflow/backup.py)
 - [`backend/lubriflow/bank_import.py`](../backend/lubriflow/bank_import.py)
+- [`backend/lubriflow/cash_review.py`](../backend/lubriflow/cash_review.py)
 - [`backend/lubriflow/cli.py`](../backend/lubriflow/cli.py)
 - [`backend/lubriflow/companies.py`](../backend/lubriflow/companies.py)
 - [`backend/lubriflow/company_access.py`](../backend/lubriflow/company_access.py)
@@ -122,6 +123,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/migrations/versions/0017_assist_plans.py`](../backend/migrations/versions/0017_assist_plans.py)
 - [`backend/migrations/versions/0018_quote_inbox.py`](../backend/migrations/versions/0018_quote_inbox.py)
 - [`backend/migrations/versions/0019_review_events.py`](../backend/migrations/versions/0019_review_events.py)
+- [`backend/migrations/versions/0020_queue_assignment.py`](../backend/migrations/versions/0020_queue_assignment.py)
 
 ## Web application
 
@@ -133,8 +135,10 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`frontend/app/arabic.ts`](../frontend/app/arabic.ts)
 - [`frontend/app/assist-panel.tsx`](../frontend/app/assist-panel.tsx)
 - [`frontend/app/bank-split.tsx`](../frontend/app/bank-split.tsx)
+- [`frontend/app/cash-review.tsx`](../frontend/app/cash-review.tsx)
 - [`frontend/app/company-setup.tsx`](../frontend/app/company-setup.tsx)
 - [`frontend/app/forms.ts`](../frontend/app/forms.ts)
+- [`frontend/app/invoice-checks.tsx`](../frontend/app/invoice-checks.tsx)
 - [`frontend/app/layout.tsx`](../frontend/app/layout.tsx)
 - [`frontend/app/local-planner.ts`](../frontend/app/local-planner.ts)
 - [`frontend/app/material-planner.tsx`](../frontend/app/material-planner.tsx)
@@ -183,6 +187,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/tests/test_bank_number_formats.py`](../backend/tests/test_bank_number_formats.py)
 - [`backend/tests/test_bank_split.py`](../backend/tests/test_bank_split.py)
 - [`backend/tests/test_bank_unmatch.py`](../backend/tests/test_bank_unmatch.py)
+- [`backend/tests/test_cash_review.py`](../backend/tests/test_cash_review.py)
 - [`backend/tests/test_company_context.py`](../backend/tests/test_company_context.py)
 - [`backend/tests/test_company_memberships.py`](../backend/tests/test_company_memberships.py)
 - [`backend/tests/test_company_setup.py`](../backend/tests/test_company_setup.py)

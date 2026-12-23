@@ -75,6 +75,20 @@ export const tasks = [
     "chase late deliveries follow up overdue orders vendor reminders",
   ],
   [
+    "cashReview",
+    "Cash outlook and payment planning",
+    "توقعات النقد وتخطيط الدفع",
+    "admin finance",
+    "show cash forecast supplier statement customer receivables due invoices",
+  ],
+  [
+    "invoiceChecks",
+    "Explain invoice differences",
+    "شرح فروقات الفواتير",
+    "admin finance",
+    "diagnose bills mismatches price quantity variance exceptions",
+  ],
+  [
     "ocr",
     "Review extracted invoices",
     "مراجعة الفواتير المستخرجة",
@@ -115,7 +129,7 @@ export const contexts: Record<string, string[]> = {
   stockPositions: ["replenish", "forecast"],
   receipts: ["match", "followups"],
   invoices: ["match", "ocr", "payments"],
-  books: ["payments", "bank", "match"],
+  books: ["cashReview", "invoiceChecks", "payments", "bank", "match"],
   documents: ["ocr", "match"],
   bankStatements: ["bank"],
   payments: ["payments", "bank"],
@@ -537,6 +551,16 @@ export function interpret(input: string, options: Choice[]) {
       /awaiting approval|pending approval|needs? approval|بانتظار الاعتماد/,
       "answer",
       "approval",
+    ],
+    [
+      /^(?:show |review )?(?:cash forecast|cash outlook|payment planning)$|^(?:اعرض )?توقعات النقد$/,
+      "task",
+      "cashReview",
+    ],
+    [
+      /^(?:explain invoice differences|diagnose invoices|check invoice exceptions|شرح فروقات الفواتير)$/,
+      "task",
+      "invoiceChecks",
     ],
     [
       /invoice exceptions|why.*invoice|استثناءات الفواتير/,

@@ -12,3 +12,12 @@ The full file inventory is in [the source index](handbook/FILES.md). For the exa
 ## Follow-up since c22ea45
 
 Buyers can review overdue orders, narrow the list by supplier and request reminders for checked orders in English or Arabic. The preview endpoint accepts optional delivery context. Requests without that context still use the existing planner. The review uses the ERP operational date and requires current company data. No additional database migration or live service is needed to preview eligible reminders.
+
+## Finance review since b43c259
+
+- Forecast current open invoices by currency and due bucket. Trace settlements and export filtered rows.
+- Preview payment proposals by invoice selection or exact supplier instruction. Keep independent authorization.
+- Explain match failures from the same rule evaluation used by posting checks.
+- Prevent limited bank searches from entering automated reconciliation. Check currency on manual single, grouped and split matches. The legacy statement debit and credit fields now include only the company base currency. Use byCurrency for all groups.
+- Take, assign, release and escalate daily notices. Include held finance schedules and proposals needing attention.
+- Apply migration 0020. No production deployment or external business transactions are included.

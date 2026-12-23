@@ -14,3 +14,9 @@ The domain command allowlist, company membership, API role checks, document stat
 | Requester | Own request notices | Creates requisitions. Cannot approve them as requester. |
 
 Review the full action sets in backend/lubriflow/domain.py and accounting.py, then endpoint guards in auth.py, assist.py and control.py. Production, supplier, viewer and system identities are outside this eight-role walkthrough. Granular department and project policy testing remains open.
+
+## Assignment and payment boundaries
+
+Only finance and admins can view the cash outlook, request matching evidence or prepare scoped payment proposals. Confirmation creates a pending proposal. Existing approval and payment recording commands remain separate.
+
+An employee can claim a visible unassigned notice, release their own task or escalate it. An admin can assign another eligible company member or release assigned work. Explicit company access takes precedence over a home-company role, including revocation. An escalation is reserved for administrator triage. Notes are visible to authorized viewers of the notice. A changed assignment rejects an outdated handoff. Acknowledgement cannot close or modify the underlying document.

@@ -997,3 +997,18 @@
     white-space: normal;
   }
 }
+
+.cash-review fieldset { border: 0; padding: 0; margin-block: 16px; min-width: 0; }
+.cash-review select { width:100%; min-width:0; }
+.cash-review .table-wrap { overflow:auto; margin-block:16px; }
+.cash-review tfoot th { background:#ece6f2; color:#35283f; }
+.cash-items { max-height:340px; overflow:auto; }
+.cash-items details { min-width:0; overflow-wrap:anywhere; }
+.cash-items summary { cursor:pointer; font-weight:600; }
+.cash-items input[type=checkbox] { width:20px; flex-shrink:0; }
+@media print {
+ body:has(.cash-items) :is(.sidebar,header,button,fieldset,.toolbar,nav,.lf-trigger,.cash-items input) { display:none!important; }
+ body:has(.cash-items) main > :not(.cash-review) {display:none!important;}
+ .cash-review .cash-items,.cash-review .table-wrap { max-height:none; overflow:visible; }
+ .cash-review .list-row { break-inside:avoid; }
+}

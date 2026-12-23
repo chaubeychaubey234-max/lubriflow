@@ -7,7 +7,8 @@ import re
 from copy import deepcopy
 from datetime import date, datetime
 from .domain import require, dec, amount, identifier, get, RuleError
-from .finance import finance_action, active_ledger
+from .finance import finance_action, active_ledger, recorded_currency, bank_currency
+from .currency_precision import currency_exponent
 
 
 DEFAULT_MAPPING = dict(date='date', reference='reference', money_in='money_in', money_out='money_out',
@@ -51,37 +52,48 @@ def validate_mapping(mapping):
     return mapping
 
 
+def precision(data):
+    code=data.get("statementCurrency")
+    if not code:
+        return 2
+    try:
+        return currency_exponent(code)
+    except ValueError:
+        raise RuleError("Invalid statement currency.") from None
+
+
 def fingerprint(data):
     values = {k: data.get(k) for k in ("csv", "bankLedger", "statementCurrency", "mappingId")}
     values['mapping'] = data.get('mapping') or None
     values['delimiter'] = (data.get('mapping') or {}).get('delimiter', data.get('delimiter', ','))
     opening = data.get('openingBalance')
-    values['openingBalance'] = None if opening in (None, '') else str(decimal_value(opening, 'Opening balance').normalize())
+    values['openingBalance'] = None if opening in (None, '') else str(decimal_value(opening, 'Opening balance',precision(data)).normalize())
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
-def decimal_value(value, label):
+def decimal_value(value, label, scale=2):
     result = dec(value)
     require(abs(result) <= dec('999999999999.99'), label + ' exceeds the supported amount.')
-    require(result == result.quantize(dec('.01')), label + ' must have at most two decimal places.')
+    require(result == result.quantize(dec(1).scaleb(-scale)), label + f' must have at most {scale} decimal places.')
     return result
 
 
-def localized_amount(value, label, mapping):
+def localized_amount(value, label, mapping, scale=2):
     decimal = mapping.get('decimalSeparator', '.')
     grouping = mapping.get('thousandsSeparator', '')
     integer = r'[0-9]+'
     if grouping:
         integer = rf'(?:[0-9]+|[0-9]{{1,3}}(?:{re.escape(grouping)}[0-9]{{3}})+)'
     value = value.strip()
-    require(bool(re.fullmatch(rf'[+-]?{integer}(?:{re.escape(decimal)}[0-9]{{1,2}})?', value)),
+    require(bool(re.fullmatch(rf'[+-]?{integer}(?:{re.escape(decimal)}[0-9]{{1,3}})?', value)),
             label + ' does not match the selected number format.')
     if grouping:
         value = value.replace(grouping, '')
-    return decimal_value(value.replace(decimal, '.'), label)
+    return decimal_value(value.replace(decimal, '.'), label,scale)
 
 
 def parse(data, mapping=None):
+    scale=precision(data)
     raw = data.get('csv')
     require(isinstance(raw, str) and 0 < len(raw.encode()) <= 1_000_000, 'Upload a CSV no larger than 1 MB.')
     mapping = validate_mapping(mapping or DEFAULT_MAPPING)
@@ -94,7 +106,7 @@ def parse(data, mapping=None):
     require(len(headers) == len(set(headers)) and required.issubset(headers),
             'CSV is missing one or more required mapped columns.')
     opening = data.get('openingBalance')
-    running = None if opening in (None, '') else decimal_value(opening, 'Opening balance')
+    running = None if opening in (None, '') else decimal_value(opening, 'Opening balance',precision(data))
     balance_column = mapping.get('balance')
     require(not balance_column or balance_column not in headers or running is not None,
             'Opening balance is required when a mapped balance column is supplied.')
@@ -119,18 +131,18 @@ def parse(data, mapping=None):
             day = parsed_date.isoformat()
             require(previous_date is None or parsed_date >= previous_date, f'Row {number}: statement must be sorted oldest to newest.')
             previous_date = parsed_date
-            money_in = localized_amount(row[mapping['money_in']].strip() or '0', f'Row {number} money in', mapping)
-            money_out = localized_amount(row[mapping['money_out']].strip() or '0', f'Row {number} money out', mapping)
+            money_in = localized_amount(row[mapping['money_in']].strip() or '0', f'Row {number} money in', mapping,scale)
+            money_out = localized_amount(row[mapping['money_out']].strip() or '0', f'Row {number} money out', mapping,scale)
             require(money_in >= 0 and money_out >= 0 and ((money_in > 0) != (money_out > 0)),
                     f'Row {number}: exactly one of money_in and money_out must be positive.')
             if running is not None:
                 running += money_in - money_out
                 if balance_column in row:
-                    require(localized_amount(row[balance_column], f'Row {number} balance', mapping) == running,
+                    require(localized_amount(row[balance_column], f'Row {number} balance', mapping,scale) == running,
                             f'Row {number}: running balance does not reconcile.')
             incoming += money_in
             outgoing += money_out
-            rows.append(dict(date=day, reference=reference, amount=amount(money_in or money_out, True),
+            rows.append(dict(date=day, reference=reference, amount=amount(money_in or money_out, True,scale),
                              direction='debit' if money_in else 'credit',
                              description=row.get(mapping.get('description', ''), '').strip()))
     except csv.Error:
@@ -193,9 +205,14 @@ def save_mapping(s, data, actor):
 def suggestions(s, statement_id):
     statement = get(s, 'bankStatements', statement_id)
     require(statement['status'] == 'Unreconciled', 'Choose an unreconciled statement line.')
+    currency=bank_currency(s,statement)
+    def normalized(value):
+        return re.sub(r"[\s./_-]+", "", value.casefold())
     candidates = []
     for collection in ('payments', 'customerPayments', 'partyFunds', 'fundRefunds'):
         for row in s[collection]:
+            if recorded_currency(s,row)!=currency:
+                continue
             if row.get('reconciledStatement') or row.get('status') == 'Reversed':
                 continue
             if (row.get('bankLedger') != statement['bankLedger'] or dec(row['amount']) <= 0
@@ -214,8 +231,9 @@ def suggestions(s, statement_id):
                 continue
             same_reference = row.get('reference', '').strip().casefold() == statement['reference'].strip().casefold()
             candidates.append(dict(collection=collection, transaction=row['id'], date=row['date'], amount=row['amount'],
-                reference=row.get('reference', ''), daysApart=difference, exactReference=same_reference))
-    candidates.sort(key=lambda c: (not c['exactReference'], c['daysApart'], c['collection'], c['transaction']))
+                reference=row.get('reference', ''), daysApart=difference, exactReference=same_reference, currency=currency,
+                normalizedReference=bool(normalized(statement['reference'])) and normalized(row.get('reference',''))==normalized(statement['reference'])))
+    candidates.sort(key=lambda c: (not c['exactReference'], not c['normalizedReference'], c['daysApart'], c['collection'], c['transaction']))
     exact = [c for c in candidates if dec(c['amount']) == dec(statement['amount'])]
     groups = []
     # Suggest only bounded pairs/triples. Staff can select up to 100 candidates manually.
@@ -237,4 +255,5 @@ def suggestions(s, statement_id):
             break
     return dict(statement=statement_id, statementAmount=statement['amount'], candidates=candidates,
                 exactCandidates=exact, groupCandidates=groups, ambiguous=len(exact) + len(groups) > 1,
-                automaticMatch=False)
+                searchLimited=len(candidates)>len(bounded) or len(groups)>=20,
+                currency=currency,scale=currency_exponent(currency),automaticMatch=False)

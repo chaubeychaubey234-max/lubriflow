@@ -1,4 +1,5 @@
 "use client";
+import CashReview from "./cash-review";
 import OperationsCentre from "./operations-centre";
 import { arabicLabel } from "./arabic";
 import { voucher } from "./voucher.mjs";
@@ -1391,7 +1392,7 @@ export default function Workspace() {
             {language === "ar" ? "مساحة العمل" : "Workspace"} <ChevronRight size={13} /> {pageTitle(page, current.title)}
           </div>
           <div className="top-actions">
-            <AssistPanel scope={actor.id+":"+selectedCompany} launch={launch} can={a=>can(actor,a)} page={page} title={pageTitle} navigate={navigate} detail={setDetail} create={prepareForm} key={actor.id + ":" + selectedCompany} api={api} refresh={refresh} role={actor.role} state={state} ar={language === "ar"} reviewInvoice={fields => open("invoice", {
+            <AssistPanel revision={revision} download={downloadCSV} scope={actor.id+":"+selectedCompany} launch={launch} can={a=>can(actor,a)} page={page} title={pageTitle} navigate={navigate} detail={setDetail} create={prepareForm} key={actor.id + ":" + selectedCompany} api={api} refresh={refresh} role={actor.role} state={state} ar={language === "ar"} reviewInvoice={fields => open("invoice", {
               number: fields.InvoiceId?.value ?? "", amount: fields.InvoiceTotal?.value ?? "",
               supplierDate: fields.InvoiceDate?.value ?? "", due: fields.DueDate?.value ?? "",
             })} />
@@ -1544,6 +1545,7 @@ export default function Workspace() {
                 {state.settings.country === "AE" && ["admin", "finance"].includes(actor.role) && <button onClick={() => task(async () => setUaeCompliance({corporateTax: await api(`/uae-compliance/corporate-tax-foundation?start=${encodeURIComponent(period.start)}&end=${encodeURIComponent(period.end)}`), einvoice: await api('/uae-compliance/einvoice-readiness')}))}>{language==="ar"?"فحوص الجاهزية الإماراتية":"UAE readiness checks"}</button>}
                 <button onClick={() => open("closePeriod")}>{language==="ar"?"إغلاق الفترة":"Close period"}</button>
               </div>
+              {["admin","finance"].includes(actor.role) && <CashReview key={actor.id+":"+selectedCompany} revision={revision} company={state.settings.company} ar={language==="ar"} api={api} download={downloadCSV} refresh={refresh}/>}
               {finance && (
                 <>
                   <section className="panel">
@@ -1674,8 +1676,10 @@ export default function Workspace() {
                     <BankSplit state={state} busy={busy} command={command} />
                     <button disabled={busy} onClick={() => open("bankStatementImport", {bankLedger: "LED-BANK", statementCurrency: state.settings.currency, openingBalance: ""})}>Import statement CSV</button>
                     <div className="stats">
-                      <div><small>Statement debits</small><strong>{money(finance.reports.bankReconciliation.statementDebits)}</strong></div>
-                      <div><small>Statement credits</small><strong>{money(finance.reports.bankReconciliation.statementCredits)}</strong></div>
+                      {Object.entries(finance.reports.bankReconciliation.byCurrency as Record<string,Row>).map(([code,values])=><div key={code}>
+                         <small>{code} · {language==="ar"?"مدين / دائن":"Statement debits / credits"}</small>
+                         <strong dir="ltr">{values.debit} / {values.credit}</strong>
+                      </div>)}
                     </div>
                     {rowsTable("bankStatements", finance.reports.bankReconciliation.unreconciled)}
                     <label>Find possible payment matches<select disabled={busy} value={bankMatches?.statement || ""} onChange={e => {
@@ -1683,19 +1687,22 @@ export default function Workspace() {
                       setBankMatches(null);
                       setBankSelected([]);
                       if (id) task(async () => setBankMatches(await api(`/bank-match-suggestions/${encodeURIComponent(id)}`)));
-                    }}><option value="">Choose an unmatched statement line</option>{finance.reports.bankReconciliation.unreconciled.map((r: Row) => <option key={r.id} value={r.id}>{r.date} · {r.reference} · {r.amount}</option>)}</select></label>
+                    }}><option value="">Choose an unmatched statement line</option>{finance.reports.bankReconciliation.unreconciled.map((r: Row) => <option key={r.id} value={r.id}>{r.date} · {r.reference} · {r.currency} {r.amount}</option>)}</select></label>
                     {bankMatches && <div>
                       <p>{bankMatches.candidates.length ? "Select one or more recorded transactions. Nothing is matched until the selected total equals the statement." : "No eligible recorded payment found within seven days."}</p>
+                      {bankMatches.searchLimited && <p role="alert">{language==="ar"?"البحث جزئي. راجع يدوياً قبل المطابقة.":"Combination search limited. Review manually before matching."}</p>}
                       {bankMatches.ambiguous && <p>More than one exact combination is possible. Confirm the correct transactions.</p>}
                       {bankMatches.candidates.map((r: Row) => {
                         const key = `${r.collection}:${r.transaction}`;
-                        return <label key={key} className="check"><input type="checkbox" disabled={busy} checked={bankSelected.includes(key)} onChange={e => setBankSelected(old => e.target.checked ? [...old, key] : old.filter(item => item !== key))}/><span>{r.date} · {r.transaction} · {r.reference || "No reference"} · {money(r.amount)}</span></label>;
+                        return <label key={key} className="check"><input type="checkbox" disabled={busy} checked={bankSelected.includes(key)} onChange={e => setBankSelected(old => e.target.checked ? [...old, key] : old.filter(item => item !== key))}/><span>{r.date} · {r.transaction} · {r.reference || "No reference"} · {r.currency} {r.amount} · {r.daysApart} {language==="ar"?"يوم":"days apart"} · {r.exactReference && r.reference?.trim() ? (language==="ar"?"مرجع مطابق":"Same reference") : r.normalizedReference ? (language==="ar"?"مرجع متشابه فقط":"Similar reference only") : (language==="ar"?"تحقق من المرجع":"Check reference")}</span></label>;
                       })}
                       {bankMatches.candidates.length > 0 && (() => {
                         const selected = bankMatches.candidates.filter((r: Row) => bankSelected.includes(`${r.collection}:${r.transaction}`));
-                        const total = selected.reduce((sum: number, r: Row) => sum + Number(r.amount || 0), 0);
-                        const exact = Math.abs(total - Number(bankMatches.statementAmount || 0)) < 0.000001;
-                        return <div><p>Selected {money(total)} of {money(bankMatches.statementAmount)}</p><button disabled={busy || !exact} onClick={async () => {
+                        const minor=(value:number)=>BigInt(Number(value).toFixed(bankMatches.scale).replace(".",""));
+                        const total=selected.reduce((sum:bigint,r:Row)=>sum+minor(r.amount),0n);
+                        const exact=total===minor(bankMatches.statementAmount);
+                        const display=(value:bigint)=>{const digits=value.toString().padStart(bankMatches.scale+1,"0");return bankMatches.scale?digits.slice(0,-bankMatches.scale)+"."+digits.slice(-bankMatches.scale):digits};
+                        return <div><p>{language==="ar"?"المحدد":"Selected"} {bankMatches.currency} {display(total)} / {display(minor(bankMatches.statementAmount))}</p><button disabled={busy || !exact} onClick={async () => {
                           const saved = await command("reconcileBankGroup", {statement: bankMatches.statement, matches: selected.map((r: Row) => ({collection: r.collection, transaction: r.transaction}))}, false);
                           if (saved) {setBankMatches(null); setBankSelected([]);}
                         }}>Reconcile selected transactions</button></div>;

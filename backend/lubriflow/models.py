@@ -253,6 +253,7 @@ class ReviewEvent(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    assignee_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     reference: Mapped[str] = mapped_column(String(180))
     action: Mapped[str] = mapped_column(String(30))
     note: Mapped[str] = mapped_column(String(400))

@@ -1,6 +1,6 @@
 # LubriFlow
 
-For the UAE development review, start with the [implementation tracker](IMPLEMENTATION_STATUS.md), [audit evidence](AUDIT_FINDINGS.md), [workflow walkthrough](BUSINESS_WORKFLOWS.md) and [local test instructions](TEST_RESULTS.md). Apply [migration 0019](DATABASE_MIGRATIONS.md) before running this revision. Use synthetic data until the [release gates](PRODUCTION_READINESS.md) are met.
+For the UAE development review, start with the [implementation tracker](IMPLEMENTATION_STATUS.md), [audit evidence](AUDIT_FINDINGS.md), [workflow walkthrough](BUSINESS_WORKFLOWS.md) and [local test instructions](TEST_RESULTS.md). Apply [migrations through 0020](DATABASE_MIGRATIONS.md) before running this revision. Use synthetic data until the [release gates](PRODUCTION_READINESS.md) are met.
 
 LubriFlow connects purchasing, receiving, inventory and accounting for UAE trading and service companies. A buyer can prepare an order manually or review a proposed sequence of actions. The same business rules apply when the worker executes confirmed tasks.
 

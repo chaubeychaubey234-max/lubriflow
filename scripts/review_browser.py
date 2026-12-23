@@ -12,11 +12,14 @@ web = root / "frontend/.next/standalone"
 
 
 def browser(directory, env):
+    alternate = "--alternate" in sys.argv
+    web_port, api_port = ("3321", "58323") if alternate else ("3317", "58321")
+    origin = "http://127.0.0.1:" + web_port
     env.update(
-        APP_ORIGIN="http://127.0.0.1:3317",
+        APP_ORIGIN=origin,
         PYTHONPATH=str(root / "backend") + ":" + str(root / "backend/tests"),
         HOSTNAME="127.0.0.1",
-        PORT="3317",
+        PORT=web_port,
     )
     shutil.copytree(root / "frontend/.next/static", web / ".next/static", dirs_exist_ok=True)
     processes = []
@@ -31,11 +34,11 @@ def browser(directory, env):
                     "--host",
                     "127.0.0.1",
                     "--port",
-                    "58321",
+                    api_port,
                 ],
-                "http://127.0.0.1:58321/api/health",
+                f"http://127.0.0.1:{api_port}/api/health",
             ),
-            (["node", str(web / "server.js")], "http://127.0.0.1:3317/api/health"),
+            (["node", str(web / "server.js")], origin + "/api/health"),
         ]:
             p = subprocess.Popen(cmd, env=env, cwd=directory)
             processes.append(p)

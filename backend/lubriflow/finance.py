@@ -1,5 +1,6 @@
 """Ledger definitions and finance operations over the selected company state."""
 
+from .currency_precision import currency_exponent
 from .domain import (
     require,
     text,
@@ -74,6 +75,36 @@ def account_balances(s, end):
     return balances
 
 
+def bank_currency(s, statement):
+    ledger = get(s,"ledgers",statement["bankLedger"])
+    currency = ledger.get("currency") or s["settings"]["currency"]
+    require((statement.get("currency") or currency)==currency,"Check the statement currency against the bank ledger.")
+    return currency
+
+
+def recorded_currency(s, transaction):
+    if transaction.get("currency"):
+        return transaction["currency"]
+    if transaction.get("fund"):
+        return get(s,"partyFunds",transaction["fund"]).get("currency") or s["settings"]["currency"]
+    return s["settings"]["currency"]
+
+
+def check_bank_currency(s,statement,transaction):
+    require(bank_currency(s,statement)==recorded_currency(s,transaction),
+            "Statement and recorded transaction currency must match.")
+
+
+def bank_totals(s,rows):
+    base=s["settings"]["currency"]
+    totals={base:dict(debit=dec(0),credit=dec(0))}
+    for row in rows:
+        currency=row.get("currency") or bank_currency(s,row)
+        sums=totals.setdefault(currency,dict(debit=dec(0),credit=dec(0)))
+        sums[row["direction"]]+=dec(row["amount"])
+    return {code:{key:format(value,f".{currency_exponent(code)}f") for key,value in sums.items()} for code,sums in sorted(totals.items())}
+
+
 def finance_action(s, action, d, actor):
     require(actor["role"] in {"admin", "finance"}, "Finance access required.")
     if action == "account":
@@ -115,6 +146,11 @@ def finance_action(s, action, d, actor):
         return r
     if action == "bankStatement":
         ledger = active_ledger(s, d.get("bankLedger", "LED-BANK"))
+        currency=ledger.get("currency") or s["settings"]["currency"]
+        require(d.get("currency",currency)==currency,"Statement currency must match the bank ledger.")
+        scale=currency_exponent(currency)
+        value=amount(d.get("amount"),True,scale)
+        require(dec(value)==dec(d.get("amount")),"Statement precision exceeds the currency limit.")
         direction = d.get("direction")
         require(direction in {"debit", "credit"}, "Statement direction must be debit or credit.")
         entry_date = voucher_date(s, d.get("date"))
@@ -131,7 +167,7 @@ def finance_action(s, action, d, actor):
             bankLedger=ledger["id"],
             date=entry_date,
             reference=reference,
-            amount=amount(d.get("amount"), True),
+            amount=value, currency=currency,
             direction=direction,
             description=text(d.get("description", "")),
             status="Unreconciled",
@@ -156,6 +192,7 @@ def finance_action(s, action, d, actor):
             voucher_date(s, statement['date'])
             require(statement['status'] == 'Unreconciled', 'Statement line has already been reconciled.')
             require(statement['bankLedger'] == transaction['bankLedger'], 'Bank ledger does not match.')
+            check_bank_currency(s,statement,transaction)
             require(statement['direction'] == expected, 'Statement direction does not match.')
         require(sum((dec(row['amount']) for row in statements), dec(0)) == dec(transaction['amount']),
                 'Statement amounts must equal the recorded transaction exactly.')
@@ -195,6 +232,7 @@ def finance_action(s, action, d, actor):
                 expected = "credit" if collection == "payments" else "debit"
             require(statement["direction"] == expected,
                     "A selected transaction has the wrong direction for this statement line.")
+            check_bank_currency(s,statement,transaction)
             selected.append((collection, transaction))
         require(sum((dec(transaction["amount"]) for _, transaction in selected), dec(0))
                 == dec(statement["amount"]), "Selected transaction amounts must equal the statement amount exactly.")
@@ -230,6 +268,7 @@ def finance_action(s, action, d, actor):
             expected = "debit" if transaction["side"] == "supplier" else "credit"
         else:
             expected = "credit" if collection == "payments" else "debit"
+        check_bank_currency(s,statement,transaction)
         require(statement["direction"] == expected, "Statement direction does not match the transaction.")
         statement.update(
             status="Reconciled",
@@ -512,6 +551,7 @@ def reports(s, start, end):
         )
     )
     statement_lines = [x for x in s["bankStatements"] if start <= x["date"] <= end]
+    currency_sums=bank_totals(s,statement_lines)
     assets = []
     for asset in s["assets"]:
         if asset["date"] > end:
@@ -582,12 +622,9 @@ def reports(s, start, end):
             if i["status"] == "Posted" and i["date"] <= end
         ],
         bankReconciliation=dict(
-            statementDebits=money(
-                sum((dec(x["amount"]) for x in statement_lines if x["direction"] == "debit"), dec(0))
-            ),
-            statementCredits=money(
-                sum((dec(x["amount"]) for x in statement_lines if x["direction"] == "credit"), dec(0))
-            ),
+            byCurrency=currency_sums,
+            statementDebits=float(currency_sums[s["settings"]["currency"]]["debit"]),
+            statementCredits=float(currency_sums[s["settings"]["currency"]]["credit"]),
             unreconciled=[
                 dict(
                     id=x["id"],
@@ -595,6 +632,7 @@ def reports(s, start, end):
                     reference=x["reference"],
                     amount=x["amount"],
                     direction=x["direction"],
+                    currency=x.get("currency") or bank_currency(s,x),
                 )
                 for x in statement_lines
                 if x["status"] == "Unreconciled"

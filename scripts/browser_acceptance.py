@@ -90,7 +90,7 @@ if __name__ == "__main__":
     url = make_url(os.environ["DATABASE_URL"])
     if cfg.environment != "test" or url.database != "lubriflow_test" or cfg.messaging_live:
         raise SystemExit("Requires ENVIRONMENT=test, lubriflow_test database and disabled live messaging.")
-    if cfg.app_origin not in {"http://127.0.0.1:3317", "http://localhost:3000"}:
+    if cfg.app_origin not in {"http://127.0.0.1:3317", "http://127.0.0.1:3321", "http://localhost:3000"}:
         raise SystemExit("Use a local test frontend on 127.0.0.1:3317 or localhost:3000.")
     script = Path(__file__).resolve().parents[1] / "frontend" / "tests" / "purchase.cjs"
     data = dict(base=cfg.app_origin, payment=fixture(False), inspection=fixture(True))

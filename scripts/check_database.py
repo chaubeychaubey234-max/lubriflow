@@ -70,6 +70,12 @@ def main():
                 with psycopg.connect(url) as connection:
                     connection.execute("""INSERT INTO tenants(id,name,revision,settings,series,next_run)
                     VALUES ('upgrade-test','Sample',17,'{"language":"ar"}','{}',now())""")
+                upgrade("0019")
+                with psycopg.connect(url) as connection:
+                    connection.execute("""INSERT INTO users(id,tenant_id,email,name,password_hash,role,active)
+                        VALUES ('reviewer','upgrade-test','user@example.invalid','Reviewer','inactive','admin',false)""")
+                    connection.execute("""INSERT INTO review_events(id,tenant_id,user_id,reference,action,note,created_at)
+                        VALUES ('notice','upgrade-test','reviewer','sample','ack','',now())""")
                 upgrade("head")
                 with psycopg.connect(url) as connection:
                     row = connection.execute(
@@ -77,7 +83,10 @@ def main():
                     ).fetchone()
                     if row != (17, {"language": "ar"}):
                         raise RuntimeError("Existing tenant changed during migration")
-                    connection.execute("SELECT id FROM review_events LIMIT 1")
+                    if connection.execute(
+                        "SELECT action,assignee_id FROM review_events WHERE id='notice'"
+                    ).fetchone() != ("ack", None):
+                        raise RuntimeError("Existing review event changed during migration")
                 print("PASS existing tenant preserved across upgrade", flush=True)
             run(sys.executable, "-m", "alembic", "-c", ROOT / "alembic.ini", "upgrade", "head")
             if "--browser" in sys.argv:

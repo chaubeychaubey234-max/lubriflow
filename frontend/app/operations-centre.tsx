@@ -2,6 +2,18 @@ import { useState, useEffect } from "react";
 import type { Row } from "./forms";
 
 const prompts: Record<string, [string, string]> = {
+  schedule: [
+    "Finance schedule held · resolve the source error before resuming",
+    "تم تعليق الجدولة المالية · راجع سبب الخطأ",
+  ],
+  proposal: [
+    "Payment proposal · independent review required",
+    "مقترح دفع · يتطلب مراجعة مستقلة",
+  ],
+  release: [
+    "Approved proposal · verify external settlement before recording",
+    "مقترح معتمد · تحقق من التسوية الخارجية قبل التسجيل",
+  ],
   approval: [
     "Check the approval route before release",
     "راجع مسار الموافقة قبل الإصدار",
@@ -87,6 +99,7 @@ export default function OperationsCentre({
 }: Props) {
   const [data, set] = useState<Row | null>(null),
     [page, move] = useState(0),
+    [queue, setQueue] = useState("all"),
     [unread, only] = useState(false),
     [q, search] = useState(""),
     [version, reload] = useState(0),
@@ -99,6 +112,7 @@ export default function OperationsCentre({
       api(
         "/control?" +
           new URLSearchParams({
+            queue,
             page: String(page),
             unread: String(unread),
             q,
@@ -118,7 +132,36 @@ export default function OperationsCentre({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [page, unread, q, version, revision, api]);
+  }, [page, queue, unread, q, version, revision, api]);
+  async function handoff(row: Row, action: string, assignee?: string) {
+    const note =
+      action === "claim"
+        ? ""
+        : window.prompt(
+            t(
+              "Reason for the handoff. Visible to staff who can see this notice.",
+              "سبب الإحالة. يظهر للموظفين المخولين بمراجعة التنبيه.",
+            ),
+          );
+    if (!data || note === null || (action !== "claim" && !note.trim())) return;
+    work(true);
+    try {
+      await api("/control/ownership", {
+        reference: row.id,
+        previous: row.previous,
+        revision: data.revision,
+        action,
+        assignee,
+        note,
+      });
+      move(0);
+      reload((v) => v + 1);
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      work(false);
+    }
+  }
   async function change(reference: string, action: string) {
     const note =
       action === "ack"
@@ -264,6 +307,25 @@ export default function OperationsCentre({
               search(e.target.value);
             }}
           />
+          <label>
+            {t("Responsibility", "المسؤولية")}
+            <select
+              value={queue}
+              onChange={(e) => {
+                move(0);
+                setQueue(e.target.value);
+              }}
+            >
+              <option value="all">
+                {t("All visible notices", "كل التنبيهات المتاحة")}
+              </option>
+              <option value="mine">{t("Assigned to me", "مسندة إلي")}</option>
+              <option value="free">{t("Unassigned", "غير مسندة")}</option>
+              <option value="escalated">
+                {t("Escalated to admin", "مرفوعة للمسؤول")}
+              </option>
+            </select>
+          </label>
           <button
             aria-pressed={unread}
             onClick={() => {
@@ -285,6 +347,69 @@ export default function OperationsCentre({
               <button disabled={busy} onClick={() => show(r)}>
                 {r.record} {r.name}
               </button>
+              <details>
+                <summary>
+                  {r.escalated
+                    ? t("Escalated to admin", "مرفوعة للمسؤول")
+                    : r.assigned
+                      ? r.mine
+                        ? t("Assigned to me", "مسندة إلي")
+                        : r.owner || t("Owner unavailable", "المسؤول غير متاح")
+                      : t("Unassigned", "غير مسندة")}
+                </summary>
+                {r.changed && (
+                  <p>
+                    {new Date(r.changed).toLocaleString()} · {r.reason}
+                  </p>
+                )}
+                <p>
+                  {t(
+                    "Ownership is for follow-up only. Resolve the document separately.",
+                    "التكليف للمتابعة فقط. عالج المستند بشكل منفصل.",
+                  )}
+                </p>
+                {r.canClaim && (
+                  <button disabled={busy} onClick={() => handoff(r, "claim")}>
+                    {t("Take ownership", "تولي المتابعة")}
+                  </button>
+                )}
+                {r.assigned && (r.mine || role === "admin") && (
+                  <button disabled={busy} onClick={() => handoff(r, "release")}>
+                    {t("Release task", "ترك المهمة")}
+                  </button>
+                )}
+                {!r.escalated &&
+                  (!r.assigned || r.mine || role === "admin") && (
+                    <button
+                      disabled={busy}
+                      onClick={() => handoff(r, "escalate")}
+                    >
+                      {t("Escalate to admin", "رفع للمسؤول")}
+                    </button>
+                  )}
+                {r.choices && (
+                  <label>
+                    {t("Assign to", "إسناد إلى")}
+                    <select
+                      disabled={busy}
+                      value=""
+                      onChange={(e) => {
+                        if (e.target.value)
+                          void handoff(r, "assign", e.target.value);
+                      }}
+                    >
+                      <option value="">
+                        {t("Choose reviewer", "اختر المراجع")}
+                      </option>
+                      {r.choices.map((person: Row) => (
+                        <option key={person.id} value={person.id}>
+                          {person.name} · {person.role}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </details>
               {!r.read && (
                 <button disabled={busy} onClick={() => change(r.id, "ack")}>
                   {t("Mark read", "تحديد كمقروء")}
