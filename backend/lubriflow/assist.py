@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from .accounting import invoice_open
-from .agent_goals import Goal, execute_goal
+from .agent_goals import execute_goal
+from .delivery_review import PreviewRequest, delivery_turn
 from .agent_language import compile_batch
 from .agent_mail import monitor_status
 from .agent_mail import routes as quote_routes
@@ -620,10 +621,14 @@ def plan_orders(user=Depends(staff), db=Depends(database)):
 
 
 @router.post("/goals/preview")
-def preview_goal(body: Goal, user=Depends(staff), db=Depends(database)):
+def preview_goal(body: PreviewRequest, user=Depends(staff), db=Depends(database)):
     require(allowed(actor(user), "convert") and allowed(actor(user), "submit"), "Purchasing access required.")
     tenant = tenant_lock(db, user.tenant_id)
-    preview = compile_batch(load(db, tenant), actor(user), body)
+    state = load(db, tenant)
+    goal = delivery_turn(body, state, tenant)
+    if isinstance(goal, dict):
+        return goal
+    preview = compile_batch(state, actor(user), goal)
     if not preview["steps"]:
         cfg = settings()
         preview["modelAvailable"] = bool(

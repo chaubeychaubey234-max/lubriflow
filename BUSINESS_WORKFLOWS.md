@@ -11,3 +11,11 @@ Use an isolated company. Preserve separate requester, approver and finance ident
 7. In Overview, mark a notice read and verify the document remains open. Search by ID and resolve the underlying work in the relevant module. Admin changes to workflow pauses require a reason and current company revision.
 
 Browser evidence covers selected paths in [test results](TEST_RESULTS.md). These review instructions also include paths requiring human acceptance.
+
+## Buyer walkthrough for overdue orders
+
+1. Open Assist and select **Review overdue deliveries**, or type “Which orders are late?” / “اعرض أوامر الشراء المتأخرة”.
+2. To filter the list, enter “Only from Atlas” / “فقط من Atlas” using an exact supplier name or ID from the list. Filtering clears prior selections. If names coincide, use the ID.
+3. Check one to ten orders. Choose **Preview reminders** or type “Remind them” / “ذكرهم”. Review the order IDs and recipients. If any order is ineligible, correct the selection before continuing.
+4. Confirm only after checking the preview. The existing worker rechecks permissions and document state before queuing any messages. An outbox entry does not establish delivery.
+5. Use **Clear delivery review** to start another task. After a company revision change, start a fresh review. This context is local to the open buyer panel. It does not carry over to another company.

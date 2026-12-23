@@ -41,6 +41,24 @@ const { chromium } = require("playwright-core"),
         await recovered;
         if (attempts < 2) throw Error("Missing retry");
         console.log("PASS polling retry");
+        await p
+          .getByRole("button", {
+            name: /Review overdue deliveries|مراجعة التوريدات المتأخرة/,
+          })
+          .click();
+        const clear = p.getByRole("button", {
+          name: /Clear delivery review|مسح مراجعة التوريدات/,
+        });
+        await clear.waitFor();
+        if (
+          await p
+            .getByRole("button", { name: /Preview reminders|معاينة التذكيرات/ })
+            .isEnabled()
+        )
+          throw Error("Unselected orders cannot be chased");
+        await clear.click();
+        await clear.waitFor({ state: "hidden" });
+        console.log("PASS buyer overdue review and clear");
         await p.keyboard.press("Escape");
       }
       console.log(

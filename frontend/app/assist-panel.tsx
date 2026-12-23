@@ -67,6 +67,7 @@ export default function AssistPanel({
   const [providerReady, setProviderReady] = useState(false);
   const [candidate, setCandidate] = useState("");
   const [instruction, instruct] = useState("");
+  const [delivery, setDelivery] = useState<Row | null>(null);
   const [refs, selectRefs] = useState("");
   const [importing, setImporting] = useState(false);
   const [clarification, clarify] = useState("");
@@ -250,6 +251,12 @@ export default function AssistPanel({
   function start(input: Launch = {}) {
     if (busy) return;
     reset();
+    if (delivery) {
+      instruct("");
+      selectRefs("");
+      clarify("");
+      setDelivery(null);
+    }
     setQuery(input.query || "");
     setTab(options.some((c) => c.kind === "task") ? "task" : "answer");
     show(true);
@@ -371,6 +378,7 @@ export default function AssistPanel({
     try {
       if (task) {
         reset();
+        if (task !== "routeOrders" || !quote) setDelivery(null);
         setTask(task);
         setCustom(bundle || []);
         if (task === "routeOrders" && quote) {
@@ -380,11 +388,24 @@ export default function AssistPanel({
           try {
             const preview = await api("/assist/goals/preview", {
               instruction: quote,
+              deliveries: delivery
+                ? {
+                    company: delivery.company,
+                    revision: delivery.revision,
+                    supplier: delivery.supplier,
+                    selected: delivery.selected,
+                  }
+                : undefined,
               references: refs
                 .trim()
                 .split(/[,،\s]+/)
                 .filter(Boolean),
             });
+            if (preview.deliveries) {
+              setDelivery(preview.deliveries);
+              instruct("");
+              return;
+            }
             if (preview.clarify) {
               setProviderReady(!!preview.modelAvailable);
               clarify(
@@ -399,7 +420,11 @@ export default function AssistPanel({
                   ),
               );
             } else if (preview.id)
-              review({ ...preview, original: quote, attached: refs });
+              review({
+                ...preview,
+                original: quote,
+                attached: delivery ? delivery.selected.join(", ") : refs,
+              });
             else if (preview.method === "forecast")
               clarify(
                 text(
@@ -469,6 +494,7 @@ export default function AssistPanel({
         if (taskKey === "routeOrders") {
           await api("/assist/orders/" + plan.id + "/delegate", {});
           review(null);
+          setDelivery(null);
           instruct("");
           selectRefs("");
           clarify("");
@@ -569,6 +595,98 @@ export default function AssistPanel({
               {canDelegate && catalog && (
                 <section className="lf-preview lf-agent">
                   <strong>{text("Procurement agent", "وكيل المشتريات")}</strong>
+                  {!delivery ? (
+                    <button
+                      type="button"
+                      disabled={busy || importing || !!refs.trim()}
+                      onClick={() => {
+                        const prompt = text(
+                          "Show overdue purchase orders",
+                          "اعرض أوامر الشراء المتأخرة",
+                        );
+                        instruct(prompt);
+                        void run("routeOrders", prompt);
+                      }}
+                    >
+                      {text(
+                        "Review overdue deliveries",
+                        "مراجعة التوريدات المتأخرة",
+                      )}
+                    </button>
+                  ) : (
+                    <section className="lf-review">
+                      <strong>
+                        {text("Overdue orders", "الأوامر المتأخرة")} ·{" "}
+                        {delivery.rows.length}
+                      </strong>
+                      <p>
+                        {text(
+                          "Narrow the list with “Only from” and an exact supplier name or ID. Select up to ten orders. Clear this list to change tasks.",
+                          "اكتب «فقط من» ثم اسم المورد الكامل أو رقمه. اختر حتى عشرة أوامر. امسح القائمة لتغيير المهمة.",
+                        )}
+                      </p>
+                      <div style={{ maxHeight: 240, overflowY: "auto" }}>
+                        {delivery.rows.map((r: Row) => (
+                          <label key={r.id} className="lf-stock-row">
+                            <input
+                              type="checkbox"
+                              checked={delivery.selected.includes(r.id)}
+                              disabled={
+                                busy ||
+                                (!delivery.selected.includes(r.id) &&
+                                  delivery.selected.length >= 10)
+                              }
+                              onChange={(e) => {
+                                setDelivery({
+                                  ...delivery,
+                                  selected: e.target.checked
+                                    ? [...delivery.selected, r.id]
+                                    : delivery.selected.filter(
+                                        (id: string) => id !== r.id,
+                                      ),
+                                });
+                                clarify("");
+                              }}
+                            />
+                            {r.id} · {r.name} ({r.supplier}) · {r.due}
+                          </label>
+                        ))}
+                      </div>
+                      <button
+                        disabled={
+                          busy ||
+                          importing ||
+                          !delivery.selected.length ||
+                          !!instruction.trim() ||
+                          !!refs.trim()
+                        }
+                        onClick={() =>
+                          void run(
+                            "routeOrders",
+                            text(
+                              "Remind selected suppliers",
+                              "ذكر الموردين المحددين",
+                            ),
+                          )
+                        }
+                      >
+                        {text("Preview reminders", "معاينة التذكيرات")} (
+                        {delivery.selected.length})
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() => {
+                          setDelivery(null);
+                          instruct("");
+                          selectRefs("");
+                          clarify("");
+                          reset();
+                        }}
+                      >
+                        {text("Clear delivery review", "مسح مراجعة التوريدات")}
+                      </button>
+                    </section>
+                  )}
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
@@ -664,8 +782,12 @@ export default function AssistPanel({
                     </details>
                     <p>
                       {text(
-                        "Without IDs, the preview covers all eligible records. Review before confirming.",
-                        "بدون أرقام، تشمل المعاينة كل السجلات المؤهلة. راجعها قبل التأكيد.",
+                        delivery
+                          ? "Only checked orders can enter a reminder preview."
+                          : "Without IDs, the preview covers all eligible records. Review before confirming.",
+                        delivery
+                          ? "تقتصر معاينة التذكيرات على الأوامر المحددة."
+                          : "بدون أرقام، تشمل المعاينة كل السجلات المؤهلة. راجعها قبل التأكيد.",
                       )}
                     </p>
                     <button

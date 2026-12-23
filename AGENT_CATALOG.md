@@ -20,3 +20,7 @@ One bounded procurement planner and worker share the ERP's command rules. The op
 | Management | New role queues and delegated-job metrics. | Admin sees company aggregate, others see own job metrics. No inferred savings. |
 
 Use [permissions](ROLE_PERMISSION_MATRIX.md) and [workflows](BUSINESS_WORKFLOWS.md) together. A notice is a link to work and never an authorization. The five pause controls govern delegated procurement, scheduled routines, quotation polling, delivery and scheduled finance. Channel availability also depends on configuration and credentials. Pausing cannot withdraw a provider request already in flight.
+
+### Scoped delivery follow-ups
+
+The procurement planner also handles “Show overdue orders”, “Only from [supplier]” and “Remind them” within one review. The user selects up to ten current orders. The final turn invokes the existing delivery-chase planner, which checks outstanding quantity, qualification, consent, initial delivery and reminder intervals. The user must confirm before the worker runs. See [buyer walkthrough](BUSINESS_WORKFLOWS.md).

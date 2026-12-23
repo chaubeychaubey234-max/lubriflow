@@ -1,6 +1,6 @@
 # Verification record for the review branch
 
-All runs used synthetic data. Baseline f88cfe5 passed 320 backend and six frontend tests. The reviewed tree passed 706 backend tests in 19.30 seconds, six Node tests, Ruff, TypeScript and the production frontend build. The backend count includes 352 parameterized deterministic instructions. It is not a count of independent product features.
+All runs used synthetic data. Baseline f88cfe5 passed 320 backend and six frontend tests. The reviewed tree passed 718 backend tests in 29.89 seconds, six Node tests, Ruff, TypeScript and the production frontend build. The backend count includes 352 parameterized deterministic instructions. It is not a count of independent product features.
 
 ## Browser
 
@@ -38,3 +38,7 @@ python scripts/source_index.py --check
 ```
 
 The database harness creates temporary socket-only PostgreSQL clusters, suppresses live messaging and mailbox monitoring, and stops the cluster on exit. Browser roles use disposable credentials. Inspect [audit findings](AUDIT_FINDINGS.md) for the evidence boundaries and [evaluation](AGENT_EVALUATION.md) for parser results.
+
+## Overdue-order follow-up
+
+The 718 total includes 12 delivery review tests. English and Arabic scenarios preview one synthetic overdue order, check no new communication before confirmation, confirm twice, verify a single queued reminder and reject stale follow-up context. Ten negative cases exercise invalid or conflicting selections. Chrome additionally opened the buyer review, checked that preview was disabled with nothing selected and cleared the review. No supplier was contacted.
