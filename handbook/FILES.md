@@ -91,6 +91,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/lubriflow/procurement_analysis.py`](../backend/lubriflow/procurement_analysis.py)
 - [`backend/lubriflow/readiness.py`](../backend/lubriflow/readiness.py)
 - [`backend/lubriflow/repository.py`](../backend/lubriflow/repository.py)
+- [`backend/lubriflow/routines.py`](../backend/lubriflow/routines.py)
 - [`backend/lubriflow/sales.py`](../backend/lubriflow/sales.py)
 - [`backend/lubriflow/security.py`](../backend/lubriflow/security.py)
 - [`backend/lubriflow/sso.py`](../backend/lubriflow/sso.py)
@@ -103,6 +104,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/lubriflow/uae_compliance_api.py`](../backend/lubriflow/uae_compliance_api.py)
 - [`backend/lubriflow/uae_tax_api.py`](../backend/lubriflow/uae_tax_api.py)
 - [`backend/lubriflow/uae_vat.py`](../backend/lubriflow/uae_vat.py)
+- [`backend/lubriflow/visibility.py`](../backend/lubriflow/visibility.py)
 - [`backend/lubriflow/worker.py`](../backend/lubriflow/worker.py)
 - [`backend/lubriflow/workflow_steps.py`](../backend/lubriflow/workflow_steps.py)
 
@@ -156,6 +158,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`frontend/app/overview.tsx`](../frontend/app/overview.tsx)
 - [`frontend/app/page.tsx`](../frontend/app/page.tsx)
 - [`frontend/app/procurement-dashboard.tsx`](../frontend/app/procurement-dashboard.tsx)
+- [`frontend/app/purchasing-view.tsx`](../frontend/app/purchasing-view.tsx)
 - [`frontend/app/security.tsx`](../frontend/app/security.tsx)
 - [`frontend/app/styles.css`](../frontend/app/styles.css)
 - [`frontend/app/team-centre.tsx`](../frontend/app/team-centre.tsx)
@@ -229,6 +232,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/tests/test_readiness.py`](../backend/tests/test_readiness.py)
 - [`backend/tests/test_report_integrity.py`](../backend/tests/test_report_integrity.py)
 - [`backend/tests/test_review_regressions.py`](../backend/tests/test_review_regressions.py)
+- [`backend/tests/test_routines.py`](../backend/tests/test_routines.py)
 - [`backend/tests/test_sample_procurement.py`](../backend/tests/test_sample_procurement.py)
 - [`backend/tests/test_security_extra.py`](../backend/tests/test_security_extra.py)
 - [`backend/tests/test_sensitive_settings.py`](../backend/tests/test_sensitive_settings.py)
@@ -248,6 +252,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`frontend/tests/roles.cjs`](../frontend/tests/roles.cjs)
 - [`frontend/tests/team.cjs`](../frontend/tests/team.cjs)
 - [`frontend/tests/voucher.test.mjs`](../frontend/tests/voucher.test.mjs)
+- [`frontend/tests/workflows.cjs`](../frontend/tests/workflows.cjs)
 
 ## Maintenance and development tools
 

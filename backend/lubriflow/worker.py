@@ -113,6 +113,12 @@ def main():
                 if args.once:
                     pending.result()
             did_work = process_cycle(graph)
+            try:
+                from .routines import daily_review
+                with Session.begin() as db:
+                    did_work=daily_review(db) or did_work
+            except Exception:
+                logger.exception("Daily review unavailable. Retrying on next worker cycle.")
             if args.once:
                 return
             if not did_work:

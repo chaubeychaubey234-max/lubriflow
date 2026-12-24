@@ -32,6 +32,7 @@ import { pages, localDate } from "./forms";
 import { ready, suggestActions } from "./local-planner";
 import { arabicLabel } from "./arabic";
 type Props = {
+  workflowAllowed: boolean;
   revision: number;
   download: (name: string, rows: Row[]) => void;
   scope: string;
@@ -51,6 +52,7 @@ type Props = {
 };
 
 export default function AssistPanel({
+  workflowAllowed,
   api,
   refresh,
   role,
@@ -308,10 +310,101 @@ export default function AssistPanel({
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
   }, [open, busy]);
+  const [savedRoutines, setSavedRoutines] = useState<Row[]>([]);
+  useEffect(() => {
+    if (open && workflowAllowed)
+      api("/assist/recipes")
+        .then((rows) => setSavedRoutines(rows as Row[]))
+        .catch(() => setSavedRoutines([]));
+  }, [open, workflowAllowed, scope]);
+  async function scheduleRoutine(r: Row) {
+    if (
+      busy ||
+      (!r.daily &&
+        !confirm(
+          text(
+            "Check this routine each day in Dubai time? Each run only counts eligible actions. You will still review and confirm changes.",
+            "تشغيل فحص يومي بتوقيت دبي دون تنفيذ أي تغييرات؟",
+          ),
+        ))
+    )
+      return;
+    working(true);
+    try {
+      const rows = await api("/assist/recipes", {
+        schedule: r.id,
+        daily: !r.daily,
+      });
+      setSavedRoutines(rows as Row[]);
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      working(false);
+    }
+  }
+  async function changeRoutine(remove?: string) {
+    if (busy) return;
+    const name = remove ? "" : prompt(text("Name this routine", "اسم الإجراء"));
+    if (
+      remove
+        ? !confirm(text("Remove this saved routine?", "حذف الإجراء؟"))
+        : !name?.trim()
+    )
+      return;
+    working(true);
+    try {
+      const rows = await api(
+        "/assist/recipes",
+        remove ? { remove } : { name, instruction: query.trim() },
+      );
+      setSavedRoutines(rows as Row[]);
+      notify(text("Personal routines updated.", "تم تحديث الإجراءات الشخصية."));
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      working(false);
+    }
+  }
+  async function previewWorkflow(request: string) {
+    if (!request.trim() || busy || !workflowAllowed) return;
+    reset();
+    working(true);
+    try {
+      const result = await api("/assist/workflow", {
+        instruction: request,
+        revision,
+      });
+      if (!result.id) {
+        notify(
+          text(
+            "No eligible actions. Nothing was changed.",
+            "لا توجد إجراءات مؤهلة.",
+          ),
+        );
+        return;
+      }
+      setTask("workflow");
+      pick(result.steps.map((s: Row) => s.token));
+      review(result);
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      working(false);
+    }
+  }
   async function submitSearch() {
     if (busy) return;
     const request = query.trim();
     if (!request) return;
+    if (
+      workflowAllowed &&
+      /(?:;|؛| then | ثم |^match bill-|^submit po-|^draft (?:po|rfq) for pr-)/i.test(
+        request,
+      )
+    ) {
+      await previewWorkflow(request);
+      return;
+    }
     if (
       ["admin", "finance"].includes(role) &&
       /^(?:(?:prepare|draft) (?:due )?payments for|جهز دفعات المورد) /i.test(
@@ -1277,6 +1370,122 @@ export default function AssistPanel({
                       }}
                     />
                   </div>
+                  {workflowAllowed && (
+                    <details className="lf-review">
+                      <summary>
+                        {text(
+                          "Multi-step workflows and saved routines",
+                          "سير عمل متعدد الخطوات وإجراءات محفوظة",
+                        )}
+                      </summary>
+                      <p>
+                        {text(
+                          "Combine up to eight steps with “then”. Review up to 25 changes in one confirmation. Approvals and payment releases stay separate.",
+                          "اجمع حتى ثماني خطوات باستخدام ثم. راجع حتى ٢٥ تغييرًا بتأكيد واحد.",
+                        )}
+                      </p>
+                      <div className="lf-routines">
+                        {[
+                          ...(can("convert") && can("order") && can("submit")
+                            ? [
+                                text(
+                                  "Draft purchase orders then submit them for approval",
+                                  "أنشئ أوامر شراء ثم أرسلها للموافقة",
+                                ),
+                              ]
+                            : []),
+                          ...(can("match") && can("reconcileBank")
+                            ? [
+                                text(
+                                  "Match supplier invoices then reconcile exact bank matches",
+                                  "طابق الفواتير ثم طابق المعاملات البنكية",
+                                ),
+                              ]
+                            : []),
+                          ...(can("requisition")
+                            ? [
+                                text(
+                                  "Handle stock shortages",
+                                  "عالج نقص المخزون",
+                                ),
+                              ]
+                            : []),
+                          ...(can("paymentProposal")
+                            ? [text("Draft due payments", "جهز مقترحات الدفع")]
+                            : []),
+                          ...(can("createRFQ")
+                            ? [text("Draft RFQs", "جهز طلبات عروض الأسعار")]
+                            : []),
+                        ].map((example) => (
+                          <button
+                            key={example}
+                            disabled={busy}
+                            onClick={() => setQuery(example)}
+                          >
+                            {example}
+                          </button>
+                        ))}
+                      </div>
+                      <p>
+                        <button
+                          disabled={busy || !query.trim()}
+                          onClick={() => previewWorkflow(query)}
+                        >
+                          {text("Preview workflow", "معاينة سير العمل")}
+                        </button>
+                        <button
+                          disabled={busy || !query.trim()}
+                          onClick={() => changeRoutine()}
+                        >
+                          {text("Save routine", "حفظ الإجراء")}
+                        </button>
+                      </p>
+                      <p>
+                        {text(
+                          'Limit a step with an exact supplier name, for example Draft purchase orders for supplier "Dune Packaging" then submit them for approval. Payment proposals use up to 25 due invoices and never release funds.',
+                          "حدد اسم المورد بدقة. مقترحات الدفع تشمل حتى ٢٥ فاتورة ولا تصرف أموالاً.",
+                        )}
+                      </p>
+                      {savedRoutines.map((r) => (
+                        <p key={r.id}>
+                          <button
+                            disabled={busy}
+                            onClick={() => {
+                              setQuery(r.instruction);
+                              void previewWorkflow(r.instruction);
+                            }}
+                          >
+                            {r.name}
+                          </button>{" "}
+                          {r.instruction}{" "}
+                          <button
+                            disabled={busy}
+                            onClick={() => scheduleRoutine(r)}
+                          >
+                            {r.daily
+                              ? text("Stop daily check", "إيقاف الفحص اليومي")
+                              : text("Check daily", "فحص يومي")}
+                          </button>
+                          {r.daily && (
+                            <span>
+                              {" "}
+                              {r.outcome} · {r.checked} · {r.eligible || 0}{" "}
+                              {r.revision !== undefined &&
+                              r.revision !== revision
+                                ? text(" · Recheck required", " · أعد الفحص")
+                                : ""}
+                            </span>
+                          )}
+                          <button
+                            disabled={busy}
+                            onClick={() => changeRoutine(r.id)}
+                          >
+                            {text("Remove", "حذف")}
+                          </button>
+                        </p>
+                      ))}
+                    </details>
+                  )}
                   {["admin", "finance"].includes(role) && (
                     <p className="lf-helper">
                       {text(
@@ -1687,6 +1896,23 @@ export default function AssistPanel({
               )}
               {plan && (
                 <>
+                  {plan.instruction && (
+                    <section className="lf-review">
+                      <strong>{plan.instruction}</strong>
+                      {plan.report.map((row: Row, index: number) => (
+                        <p key={index}>
+                          {index + 1}. {actionNames[row.action] || row.action}{" "}
+                          {row.target} · {row.count} {text("eligible", "مؤهل")}
+                        </p>
+                      ))}
+                      <p>
+                        {text(
+                          "Confirm the entire sequence together. A changed record cancels this preview.",
+                          "تأكيد كامل الخطوات. أي تعديل في السجلات يلغي هذه المعاينة.",
+                        )}
+                      </p>
+                    </section>
+                  )}
                   {plan.original && (
                     <section className="lf-review">
                       <strong>
@@ -1846,23 +2072,25 @@ export default function AssistPanel({
                           {text("Tax", "الضريبة")} {step.data.tax}%
                         </p>
                       )}
-                      {taskKey !== "routeOrders" && plan.steps.length > 1 && (
-                        <label className="lf-check">
-                          <input
-                            type="checkbox"
-                            disabled={busy}
-                            checked={selected.includes(step.token)}
-                            onChange={() =>
-                              pick((prev) =>
-                                prev.includes(step.token)
-                                  ? prev.filter((v) => v !== step.token)
-                                  : [...prev, step.token],
-                              )
-                            }
-                          />
-                          {text("Include", "تضمين")}
-                        </label>
-                      )}
+                      {taskKey !== "routeOrders" &&
+                        !plan.instruction &&
+                        plan.steps.length > 1 && (
+                          <label className="lf-check">
+                            <input
+                              type="checkbox"
+                              disabled={busy}
+                              checked={selected.includes(step.token)}
+                              onChange={() =>
+                                pick((prev) =>
+                                  prev.includes(step.token)
+                                    ? prev.filter((v) => v !== step.token)
+                                    : [...prev, step.token],
+                                )
+                              }
+                            />
+                            {text("Include", "تضمين")}
+                          </label>
+                        )}
                       <small>
                         {ar
                           ? arabicLabel(actionNames[step.action] || step.action)

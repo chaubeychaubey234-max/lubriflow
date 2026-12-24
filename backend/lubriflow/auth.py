@@ -86,11 +86,21 @@ def staff(request: Request, user=Depends(current_user), db=Depends(database)):
     if (cfg.environment == 'production' or cfg.require_privileged_mfa) and selected_role in {'admin', 'finance'} and not user.mfa_secret:
         raise HTTPException(403, 'MFA enrollment required before privileged company access.')
     from .team_access import policy
+    from .visibility import restrictions
+    from .workflow_steps import effect_digest
+    from .models import TeamEntry
+    access=restrictions(db,tenant_id,user.id,selected_role)
+    profile=db.get(TeamEntry,(tenant_id,"person",user.id))
+    rights=effect_digest([selected_role,access,profile.data if profile else None])
+    if access.get("scope","standard")!="standard" and request.url.path not in ("/api/workspace","/api/team/clock","/api/team/events"):
+        raise HTTPException(403,"Restricted purchasing view.")
     custom = policy(db, tenant_id, user.id, selected_role)
-    if custom is not None and request.method != "GET" and request.url.path not in ("/api/workspace", "/api/team"):
+    agent = bool(access.get("automate")) and request.scope.get("route") is not None and request.scope["route"].path in {
+        "/api/assist/workflow", "/api/assist/plans/{plan_id}/confirm", "/api/assist/recipes"}
+    if custom is not None and not agent and request.method != "GET" and request.url.path not in ("/api/workspace", "/api/team"):
         raise HTTPException(403,"This custom role cannot run separate automation or administrative operations.")
     # Request-local authorization context; never assign tenant/role on the persistent identity.
-    return SimpleNamespace(custom=custom,id=user.id, name=user.name, email=user.email,
+    return SimpleNamespace(access=access,rights=rights,custom=custom,id=user.id, name=user.name, email=user.email,
                            tenant_id=tenant_id, role=selected_role, active=user.active,
                            supplier_id=None, home_tenant_id=user.tenant_id)
 

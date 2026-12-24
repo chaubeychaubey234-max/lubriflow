@@ -63,6 +63,10 @@ class Change(BaseModel):
     untilDay: date | None = None
     reminders: str = "all"
     departmentOnly: bool = False
+    scope: str = "standard"
+    modules: list[str] = Field(default_factory=list,max_length=4)
+    fields: list[str] = Field(default_factory=list,max_length=5)
+    automate: bool = False
     mentions: list[str] = Field(default_factory=list, max_length=20)
 
 
@@ -163,7 +167,7 @@ def clock(u=Depends(staff), db=Depends(database)):
         version=version(db, u.tenant_id),
         revision=db.get(Tenant, u.tenant_id).revision,
         role=u.role,
-        custom=getattr(u, "custom", None),
+        custom=getattr(u,"custom",None),rights=u.rights,
     )
 
 
@@ -386,7 +390,8 @@ def change(b: Change, u=Depends(staff), db=Depends(database)):
             all(k == key or p["name"].casefold() != b.name.casefold() for k, p in rows(db, c, a).items()),
             "Role name already exists.",
         )
-        write(db, c, a, key, dict(name=b.name, base=b.base, actions=sorted(set(b.actions))))
+        from .visibility import validate
+        write(db,c,a,key,dict(name=b.name,base=b.base,actions=sorted(set(b.actions)),**validate(b)))
     elif a == "preferences":
         key = u.id
         require(b.reminders in ("all", "priority"), "Choose a supported notification preference.")

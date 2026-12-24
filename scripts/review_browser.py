@@ -8,7 +8,13 @@ import shutil
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-web = root / ("frontend/.team-build/standalone" if "--team" in sys.argv else "frontend/.next/standalone")
+web = root / (
+    "frontend/.ops-build/standalone"
+    if "--ops" in sys.argv
+    else "frontend/.team-build/standalone"
+    if "--team" in sys.argv
+    else "frontend/.next/standalone"
+)
 
 
 def browser(directory, env):
@@ -60,7 +66,17 @@ def browser(directory, env):
         path = subprocess.check_output(
             [sys.executable, root / "scripts/preview_company.py"], cwd=directory, env=env, text=True
         ).strip()
-        if "--team" in sys.argv or "--with-team" in sys.argv:
+        if "--ops" in sys.argv:
+            extra = subprocess.check_output(
+                [sys.executable, root / "scripts/preview_company.py"], cwd=directory, env=env, text=True
+            ).strip()
+            subprocess.run(
+                ["node", root / "frontend/tests/workflows.cjs", str(Path(directory) / extra)],
+                env=env,
+                cwd=directory,
+                check=True,
+            )
+        if "--team" in sys.argv or "--with-team" in sys.argv or "--ops" in sys.argv:
             subprocess.run(
                 ["node", root / "frontend/tests/team.cjs", str(Path(directory) / path)],
                 env=env,

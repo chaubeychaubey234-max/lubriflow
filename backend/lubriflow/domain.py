@@ -438,6 +438,8 @@ def suggest(s, supplier, item, entry_date=None, *, known_item=None):
 
 
 def allowed(actor, action):
+    if actor.get("custom") is not None and action not in actor["custom"]:
+        return False
     from .accounting import ACTIONS
     return actor["role"] == "admin" or action in PERMISSIONS.get(actor["role"], set()) or (actor["role"] == "finance" and action in ACTIONS)
 

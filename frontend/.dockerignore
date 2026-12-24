@@ -8,3 +8,4 @@ node_modules
 **/*.p12
 **/*.log
 .team-build
+.ops-build

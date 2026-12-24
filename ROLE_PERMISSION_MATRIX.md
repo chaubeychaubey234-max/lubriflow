@@ -20,3 +20,7 @@ Review the full action sets in backend/lubriflow/domain.py and accounting.py, th
 Only finance and admins can view the cash outlook, request matching evidence or prepare scoped payment proposals. Confirmation creates a pending proposal. Existing approval and payment recording commands remain separate.
 
 An employee can claim a visible unassigned notice, release their own task or escalate it. An admin can assign another eligible company member or release assigned work. Explicit company access takes precedence over a home-company role, including revocation. An escalation is reserved for administrator triage. Notes are visible to authorized viewers of the notice. A changed assignment rejects an outdated handoff. Acknowledgement cannot close or modify the underlying document.
+
+## Custom role boundaries
+
+See the [configuration guide](TEAM_OPERATIONS.md). Standard custom roles retain base visibility and narrow workspace actions. The routines permission also requires every underlying action, including order creation for conversion or award. Private purchasing roles receive a server-filtered response with selected fields and records and cannot use routines. Branch and warehouse labels do not enforce record access.

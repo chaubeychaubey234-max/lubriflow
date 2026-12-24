@@ -14,6 +14,7 @@ from sqlalchemy import select, delete, text as sql_text
 from sqlalchemy.exc import IntegrityError
 from .team import router as team_router
 from .team_access import enforce
+from .visibility import restricted, project, command_data
 from .config import settings
 from .db import database
 from .models import Tenant, User, LoginSession, AutomationRun, now
@@ -198,6 +199,8 @@ def visible_document(user, doc):
 def snapshot(db, tenant, user, state=None):
     if state is None:
         state = load(db, tenant)
+    if restricted(user):
+        return dict(state=project(db,user,state),revision=tenant.revision,actor=dict(actor(user),rights=user.rights))
     state["attachments"] = [d for d in state["attachments"] if visible_document(user, d)]
     for doc in state["attachments"]:
         doc.pop("key", None)
@@ -223,7 +226,7 @@ def snapshot(db, tenant, user, state=None):
         state["customerPayments"] = []
     if user.role != "admin":
         state["accounts"] = state["accounts"] if user.role == "finance" else []
-    return dict(state=state, revision=tenant.revision, actor=actor(user))
+    return dict(state=state, revision=tenant.revision, actor=dict(actor(user),rights=user.rights,automate=user.custom is None or user.access.get("automate",False)))
 
 
 @app.get("/api/health")
@@ -297,8 +300,10 @@ _workspace_lock = Lock()
 @app.get("/api/workspace")
 def workspace(user=Depends(staff), db=Depends(database)):
     tenant = tenant_lock(db, user.tenant_id, read_only=True)
+    if restricted(user):
+        return snapshot(db,tenant,user)
     # Authenticate and resolve membership on every request, including warm reads.
-    key = (tenant.id, tenant.revision, user.id, user.role, user.name, str(getattr(user,'custom',None)))
+    key = (tenant.id, tenant.revision, user.id, user.role, user.name, user.rights)
     with _workspace_lock:
         cached = _workspace_cache.get(key)
         if cached and cached[0] > monotonic():
@@ -317,14 +322,17 @@ def workspace(user=Depends(staff), db=Depends(database)):
 def command(body: Command, user=Depends(staff), db=Depends(database)):
     # Filter the command's flushed state through the same role checks as a GET.
     # Replayed requests need the current workspace, not the historical response.
-    tenant_lock(db,user.tenant_id)
+    tenant=tenant_lock(db,user.tenant_id)
     enforce(db,user,body.action)
+    payload=command_data(db,user,load(db,tenant),body.action,body.data) if restricted(user) else body.data
     saved = {}
     result, revision, duplicate = execute(
-        db, user.tenant_id, actor(user), body.action, body.data, body.requestId, body.revision,
+        db, user.tenant_id, actor(user), body.action, payload, body.requestId, body.revision,
         saved_state=saved,
     )
     output = snapshot(db, db.get(Tenant, user.tenant_id), user, None if duplicate else saved)
+    if restricted(user):
+        result={"id":result.get("id")}
     response = JSONResponse(dict(**output, result=result, duplicate=duplicate))
     db.commit()
     return response

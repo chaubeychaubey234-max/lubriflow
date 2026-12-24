@@ -21,7 +21,7 @@ Use a disposable UAE trading company with fictional records. Apply migrations th
 
 ## Implementation boundaries
 
-- Company membership and existing read permissions still apply. Custom roles restrict workspace actions. Standalone automation and administration writes are denied to restricted profiles. Department-only profiles restrict the team directory and document follow-ups. Other ERP views still use standard company permissions. Branch and warehouse assignments are directory metadata. Broader field-level read controls and separate export policies remain open.
+- Company membership and existing read permissions still apply. Custom roles restrict workspace actions. Standard custom roles may opt into confirmed routines. Other standalone automation and administration writes remain denied. Department-only profiles restrict the team directory and document follow-ups. Other ERP views still use standard company permissions. Branch and warehouse assignments are directory metadata. Broader field-level read controls and separate export policies remain open.
 - PostgreSQL notifies API listeners about committed changes using an opaque company ID. Browsers receive refresh signals without record contents. A six-second clock check covers other processes. Overview refreshes when safe. Editors and other pages receive a refresh prompt. Team writes use a shared company revision. Busy companies can see unrelated stale-edit warnings. Supplier service requests have separate per-supplier revisions.
 - The team inbox covers eligible work and operational notices. Badge preferences apply to team tasks. Channel schedules remain open. Supplier threads show a refresh prompt after changes. Real identity verification, external delivery and bank integration need provider acceptance.
 - The agent panel surfaces the existing supported actions and 50 delegated jobs per page, active first. A heartbeat means a worker recently ran its loop. It does not prove each provider is available. Automatic recovery across every module, complete multilingual coverage and load testing of historical queues remain open.
@@ -39,3 +39,25 @@ TEAM_REVIEW=1 API_INTERNAL_URL=http://127.0.0.1:58326 npm --prefix frontend run 
 ```
 
 The optional review build uses a separate output directory. Next.js may update local generated type references to that directory. The default deployment still uses the normal Next.js build path.
+
+## Review a workflow
+
+Open the assistant and expand **Multi-step workflows and saved routines**. In a test company, leave one existing draft order and approve two new requests with supplier-linked items. Enter:
+
+    Draft purchase orders then submit them for approval
+
+Review the proposed records. Confirm once and check the resulting order history. The existing draft should remain untouched. To narrow the command, use an exact supplier name or ID in double quotes, for example:
+
+    Draft purchase orders for supplier "Dune Packaging" then submit them
+
+Substitute an actual supplier in the test company. Mixed-supplier requests need manual review in this mode. **Submit draft orders** explicitly selects eligible existing drafts. **Submit them** refers only to the previous conversion. A changed workspace, expired preview or changed permissions may require a fresh preview.
+
+Save a personal routine and enable **Check daily**. The worker checks eligibility once per Dubai date. Review the count and preview again before confirming. A paused workflow, invalid configuration or lost access can prevent a simulation. Saving or scheduling a routine never authorizes execution.
+
+The parser accepts supported English and Arabic phrases, up to eight clauses and 25 actions. It can draft orders and RFQs, submit orders for approval, check invoices, reconcile exact bank matches, propose payments and prepare stock requests. Unsupported instructions require rephrasing or manual work. Payment release, physical receiving and filing are outside this command set.
+
+## Configure private purchasing access
+
+In **Team centre → Roles**, choose a base role and restrict the records to the employee or their department. Pick requisitions, orders, receipts or invoices and decide which fields to show. Assign this role in **Directory**, then sign in as that employee. These users receive a separate purchasing view. Department membership uses the current directory. Without a department the employee sees only their own records. Documents without a matching author stay hidden.
+
+Allow requisition creation or decisions where needed. Approvers need lines and amounts and cannot approve their own requests. Private views exclude routines and general staff reports. To enable routines for a custom role, use standard visibility and select each required operation. Standard visibility retains the base role's read access.

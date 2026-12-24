@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from .accounting import invoice_open
 from .agent_goals import execute_goal
+from . import routines
 from .delivery_review import PreviewRequest, delivery_turn
 from .agent_language import compile_batch
 from .agent_mail import monitor_status
@@ -626,12 +627,37 @@ def preview_movements(body: Movements, user=Depends(staff), db=Depends(database)
     return preview_history(db, user, body.revision, "historicalMovement", [r.model_dump() for r in body.rows])
 
 
+@router.get("/recipes")
+def list_recipes(user=Depends(staff),db=Depends(database)):
+    return routines.recipes(db,user)
+
+
+@router.post("/recipes")
+def save_recipe(body:routines.Recipe,user=Depends(staff),db=Depends(database)):
+    tenant_lock(db,user.tenant_id)
+    return routines.save_recipe(db,user,body)
+
+
+@router.post("/workflow")
+def workflow(body:routines.Instruction,user=Depends(staff),db=Depends(database)):
+    tenant=tenant_lock(db,user.tenant_id)
+    require(body.revision==tenant.revision,"Workspace changed. Refresh before planning.")
+    steps,report=routines.plan(load(db,tenant),actor(user),body,user.rights)
+    result=store_preview(db,tenant,user,steps) if steps else dict(steps=[],id=None)
+    return dict(result,report=report,instruction=body.instruction)
+
+
 @router.post("/plans/{plan_id}/confirm")
 def confirm(plan_id: str, user=Depends(staff), db=Depends(database)):
     tenant = tenant_lock(db, user.tenant_id)
     plan = db.get(AssistPlan, plan_id)
     if not plan or plan.tenant_id != tenant.id or plan.user_id != user.id:
         raise HTTPException(404, "Plan unavailable.")
+    workflow=plan.steps[0].get("workflow") if plan.steps else None
+    if getattr(user,"custom",None) is not None and not workflow:
+        raise HTTPException(403,"Prepare a fresh role-scoped workflow.")
+    if workflow and workflow["rights"]!=user.rights:
+        raise HTTPException(409,"Your permissions changed. Prepare a new workflow.")
     require(not any(step.get("goal") for step in plan.steps), "Use the delegation endpoint.")
     if plan.receipt:
         return plan.receipt
@@ -639,6 +665,10 @@ def confirm(plan_id: str, user=Depends(staff), db=Depends(database)):
         raise HTTPException(409, "This preview expired or the workspace changed. Prepare a new preview.")
     require(not tenant.settings.get("automationPaused"), "Automation is paused.")
     state = load(db, tenant)
+    if workflow:
+        require(workflow["day"]==today(),"Business date changed. Prepare a new workflow.")
+        verified,_=routines.plan(deepcopy(state),actor(user),routines.Instruction(instruction=workflow["instruction"],revision=plan.revision),user.rights)
+        require(verified==plan.steps,"Eligible actions changed. Prepare a new workflow.")
     for step in plan.steps:
         effects = perform_step(state, step["action"], step["data"], actor(user))
         if effects != step["effects"]:
@@ -647,6 +677,11 @@ def confirm(plan_id: str, user=Depends(staff), db=Depends(database)):
     receipt = dict(
         id=plan.id, completed=len(plan.steps), revision=tenant.revision, confirmedAt=now().isoformat()
     )
+    if workflow:
+        receipt.update(status="Completed",goal="Confirmed workflow",stepCount=len(plan.steps),
+            scope=[dict(task=s["task"],action=s["action"],references=[e.get("id") for e in s["effects"]]) for s in plan.steps],
+            records=list(dict.fromkeys(e["id"] for s in plan.steps for e in s["effects"] if e.get("id"))),
+            finishedAt=now().isoformat())
     plan.receipt = receipt
     db.commit()
     return receipt

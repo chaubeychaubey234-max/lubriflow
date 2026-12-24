@@ -1,5 +1,6 @@
 "use client";
 import {TeamCentre,SupplierDesk} from "./team-centre";
+import PurchasingView from "./purchasing-view";
 import CashReview from "./cash-review";
 import OperationsCentre from "./operations-centre";
 import { arabicLabel } from "./arabic";
@@ -286,9 +287,9 @@ export default function Workspace() {
       try{
         const clock=await api("/team/clock");
         if(stopped)return;
-        if(clock.role!==actor.role){window.location.reload();return}
+        if(clock.role!==actor.role||(actor.rights&&clock.rights!==actor.rights)){window.location.reload();return}
         const key=actor.id+":"+selectedCompany+":"+clock.day+":"+clock.version;
-        if(lastTeamRead.current!==key){
+        if(!state.restricted&&lastTeamRead.current!==key){
           const summary=await api("/team");
           if(stopped)return;
           setBadge(summary.muted?0:summary.tasks.filter((x:Row)=>x.unread&&!x.snoozed).length);
@@ -327,7 +328,7 @@ export default function Workspace() {
     try {
       const user = await api("/auth/me");
       if (version !== refreshVersion.current) return;
-      setActor(user);
+      setActor((current:Row|null)=>current?.id===user.id?current:user);
       if (user.role === "supplier") {
         sessionStorage.removeItem('lubriflow-company');
         setPortal(await api("/portal"));
@@ -439,6 +440,7 @@ export default function Workspace() {
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if(state?.restricted)return;
       if(team){if(e.key==="Escape")setTeam(null);return}
       if ((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"&&actor&&!modal&&!detail){
         e.preventDefault();assist({});return;
@@ -1404,6 +1406,7 @@ export default function Workspace() {
         <button onClick={refresh}>Retry</button>
       </main>
     );
+  if(state.restricted)return <PurchasingView state={state} actor={actor} api={api} refresh={refresh} revision={revision} companies={companies} company={selectedCompany}/>;
   const current = pages[page];
   const shortcuts=tasks.filter(([key,,,roles])=>contexts[page]?.includes(key)&&roles.split(" ").includes(actor.role));
   return (
@@ -1456,7 +1459,7 @@ export default function Workspace() {
             {language === "ar" ? "مساحة العمل" : "Workspace"} <ChevronRight size={13} /> {pageTitle(page, current.title)}
           </div>
           <div className="top-actions">
-            <AssistPanel revision={revision} download={downloadCSV} scope={actor.id+":"+selectedCompany} launch={launch} can={a=>can(actor,a)} page={page} title={pageTitle} navigate={navigate} detail={setDetail} create={prepareForm} key={actor.id + ":" + selectedCompany} api={api} refresh={refresh} role={actor.role} state={state} ar={language === "ar"} reviewInvoice={fields => open("invoice", {
+            <AssistPanel workflowAllowed={!!actor.automate} revision={revision} download={downloadCSV} scope={actor.id+":"+selectedCompany} launch={launch} can={a=>can(actor,a)} page={page} title={pageTitle} navigate={navigate} detail={setDetail} create={prepareForm} key={actor.id + ":" + selectedCompany} api={api} refresh={refresh} role={actor.role} state={state} ar={language === "ar"} reviewInvoice={fields => open("invoice", {
               number: fields.InvoiceId?.value ?? "", amount: fields.InvoiceTotal?.value ?? "",
               supplierDate: fields.InvoiceDate?.value ?? "", due: fields.DueDate?.value ?? "",
             })} />

@@ -24,7 +24,8 @@ function fields(e: FormEvent<HTMLFormElement>) {
   e.preventDefault();
   const f = new FormData(e.currentTarget);
   const data: Row = Object.fromEntries(f);
-  for (const k of ["mentions", "actions"]) data[k] = f.getAll(k);
+  for (const k of ["mentions", "actions", "fields", "modules"])
+    data[k] = f.getAll(k);
   for (const k of ["due", "fromDay", "untilDay"]) if (!data[k]) delete data[k];
   return data;
 }
@@ -669,8 +670,9 @@ export function TeamCentre({
               <>
                 <p>
                   Choose permitted workspace actions within a standard role.
-                  Read access follows the standard role. Separate automation and
-                  administrative actions are disabled for these profiles.
+                  Standard access retains existing read permissions. Restricted
+                  views only return selected purchasing data. Conversion and
+                  award also require order creation.
                 </p>
                 <label>
                   Edit role
@@ -709,6 +711,68 @@ export function TeamCentre({
                         <option key={k}>{k}</option>
                       ))}
                     </select>
+                  </label>
+                  <label>
+                    Record visibility
+                    <select
+                      name="scope"
+                      defaultValue={data.policies[edit]?.scope || "standard"}
+                    >
+                      <option value="standard">Standard role workspace</option>
+                      <option value="own">Purchasing desk · my records</option>
+                      <option value="department">
+                        Purchasing desk · my department
+                      </option>
+                    </select>
+                  </label>
+                  <p>
+                    For the purchasing desk, select record types and optional
+                    fields. IDs, dates and status are always shown. Only
+                    requisition entry and decisions are supported. Decisions
+                    require lines and amounts.
+                  </p>
+                  <div className="team-rights">
+                    {["requisitions", "orders", "receipts", "invoices"].map(
+                      (k) => (
+                        <label key={k}>
+                          <input
+                            name="modules"
+                            type="checkbox"
+                            value={k}
+                            defaultChecked={data.policies[
+                              edit
+                            ]?.modules?.includes(k)}
+                          />
+                          {k}
+                        </label>
+                      ),
+                    )}
+                  </div>
+                  <div className="team-rights">
+                    {["lines", "amounts", "supplier", "notes", "author"].map(
+                      (k) => (
+                        <label key={k}>
+                          <input
+                            name="fields"
+                            type="checkbox"
+                            value={k}
+                            defaultChecked={data.policies[
+                              edit
+                            ]?.fields?.includes(k)}
+                          />
+                          {k}
+                        </label>
+                      ),
+                    )}
+                  </div>
+                  <label>
+                    <input
+                      type="checkbox"
+                      name="automate"
+                      defaultChecked={data.policies[edit]?.automate}
+                    />{" "}
+                    Allow confirmed workflows with the selected actions
+                    (standard workspace only)
                   </label>
                   <div className="team-rights">
                     {data.choices[base].map((a: string) => (
@@ -1112,7 +1176,7 @@ export function TeamCentre({
                     {ar ? "الأعمال التالية" : "Next jobs"}
                   </button>
                 </div>
-                {!actor.custom && (
+                {actor.automate && (
                   <>
                     <button onClick={() => run()}>
                       {ar ? "تخطيط عمل جديد" : "Plan new work"}

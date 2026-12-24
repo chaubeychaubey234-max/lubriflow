@@ -35,3 +35,4 @@ htmlcov/
 # Local environment may be a symlink
 .venv
 frontend/.team-build/
+frontend/.ops-build/
