@@ -25,7 +25,7 @@ function fields(e: FormEvent<HTMLFormElement>) {
   const f = new FormData(e.currentTarget);
   const data: Row = Object.fromEntries(f);
   for (const k of ["mentions", "actions"]) data[k] = f.getAll(k);
-  if (!data.due) delete data.due;
+  for (const k of ["due", "fromDay", "untilDay"]) if (!data[k]) delete data[k];
   return data;
 }
 function thread(row: Row) {
@@ -96,6 +96,19 @@ export function SupplierDesk({
   useEffect(() => {
     void load();
   }, [portal.revision]);
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      if (document.hidden || busy || !data) return;
+      try {
+        const mark = await api("/portal/clock");
+        if (mark.version !== data.version || mark.revision !== portal.revision)
+          say("Updates available. Finish any edits, then refresh requests.");
+      } catch {
+        say("Refresh your session to reconnect.");
+      }
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [data, portal.revision, busy]);
   async function send(body: Row, file = false) {
     if (busy) return;
     lock(true);
@@ -120,10 +133,41 @@ export function SupplierDesk({
         {portal.orders.length} orders · {portal.invitations.length} quote
         invitations · {portal.submissions.length} invoice submissions
       </p>
-      <button onClick={() => void load()}>Refresh requests</button>{" "}
+      <button
+        onClick={() => {
+          void load();
+          void refresh();
+          say("");
+        }}
+      >
+        Refresh requests
+      </button>{" "}
       <span role="status">{msg}</span>
       {data && (
         <fieldset disabled={busy} key={data.version}>
+          <details>
+            <summary>Bank change verification</summary>
+            <p>
+              Request a call on the registered contact number. Never enter
+              payment details here. This request cannot change banking records.
+            </p>
+            {data.callbacks.map((r: Row) => (
+              <p key={r.created}>
+                {r.created} · {r.status}
+              </p>
+            ))}
+            <button
+              disabled={data.callbacks.some((r: Row) =>
+                ["Requested", "Verified"].includes(r.status),
+              )}
+              onClick={() => {
+                if (confirm("Request a verification call?"))
+                  void send({ action: "callback" });
+              }}
+            >
+              Request callback
+            </button>
+          </details>
           <details>
             <summary>
               Account statement · {data.invoices.length} posted invoices
@@ -263,9 +307,11 @@ export function TeamCentre({
     [target, pick] = useState(initial),
     [changed, warn] = useState(false);
   const guard = useRef(false);
+  const [jobPage, changePage] = useState(0);
+  const ar = state.settings.language === "ar";
   const admin = actor.role === "admin";
   const load = () =>
-    api("/team")
+    api("/team?page=" + jobPage)
       .then((v) => {
         set(v);
         warn(false);
@@ -273,13 +319,21 @@ export function TeamCentre({
       .catch((e) => say(e.message));
   useEffect(() => {
     void load();
-  }, []);
+  }, [jobPage]);
   useEffect(() => {
     const check = async () => {
       if (document.hidden || guard.current) return;
       try {
         const v = await api("/team/clock");
-        if (v.version !== data?.version) warn(true);
+        if (v.version !== data?.version) {
+          if (
+            (tab === "Inbox" || tab === "Tasks") &&
+            !ref.current?.querySelector("form:focus-within,details[open]") &&
+            !target.id
+          )
+            void load();
+          else warn(true);
+        }
         if (
           tab === "Agents" &&
           v.version === data?.version &&
@@ -296,15 +350,21 @@ export function TeamCentre({
       clearInterval(poll);
       window.removeEventListener("lf-update", check);
     };
-  }, [data?.version, tab]);
+  }, [data?.version, tab, jobPage, target.id]);
   async function send(body: Row) {
     if (guard.current) return;
     guard.current = true;
     lock(true);
     try {
-      await api("/team", { ...body, version: data?.version });
+      const saved = await api("/team", { ...body, version: data?.version });
       await load();
-      say("Saved.");
+      say(
+        saved.pending
+          ? "Waiting for another administrator to review."
+          : ar
+            ? "تم الحفظ"
+            : "Saved.",
+      );
       select("");
       updated();
       if (body.action === "task") {
@@ -371,9 +431,9 @@ export function TeamCentre({
         <header>
           <div>
             <small>{state.settings.company}</small>
-            <h2>Team centre</h2>
+            <h2>{ar ? "مركز الفريق" : "Team centre"}</h2>
           </div>
-          <button onClick={close}>Close</button>
+          <button onClick={close}>{ar ? "إغلاق" : "Close"}</button>
         </header>
         <div className="team-tabs">
           {[
@@ -381,7 +441,7 @@ export function TeamCentre({
             "Tasks",
             "Directory",
             "Hierarchy",
-            ...(admin ? ["Departments", "Roles", "Activity"] : []),
+            ...(admin ? ["Departments", "Roles", "Reviews", "Activity"] : []),
             ...(["admin", "finance", "buyer"].includes(actor.role)
               ? ["Supplier requests"]
               : []),
@@ -397,20 +457,37 @@ export function TeamCentre({
                 say("");
               }}
             >
-              {t}
+              {ar
+                ? (
+                    {
+                      Inbox: "الوارد",
+                      Tasks: "المهام",
+                      Directory: "الموظفون",
+                      Hierarchy: "الهيكل التنظيمي",
+                      Departments: "الأقسام",
+                      Roles: "الأدوار",
+                      Reviews: "المراجعات",
+                      Activity: "النشاط",
+                      "Supplier requests": "طلبات الموردين",
+                      Agents: "الوكلاء",
+                    } as Record<string, string>
+                  )[t]
+                : t}
             </button>
           ))}
         </div>
         <p role="status">
           {msg} {changed && "New activity available. Refresh before saving."}{" "}
-          <button onClick={() => void load()}>Refresh</button>
+          <button onClick={() => void load()}>
+            {ar ? "تحديث" : "Refresh"}
+          </button>
         </p>
         {data && (
           <fieldset disabled={busy} key={data.version}>
             {["Directory", "Tasks", "Inbox", "Agents"].includes(tab) && (
               <input
                 type="search"
-                placeholder="Search this view…"
+                placeholder={ar ? "بحث…" : "Search this view…"}
                 aria-label="Search team"
                 value={query}
                 onChange={(e) => filter(e.target.value)}
@@ -418,7 +495,7 @@ export function TeamCentre({
             )}
             {tab === "Hierarchy" && (
               <>
-                <h3>Reporting lines</h3>
+                <h3>{ar ? "التسلسل الإداري" : "Reporting lines"}</h3>
                 {tree("")}
               </>
             )}
@@ -431,7 +508,7 @@ export function TeamCentre({
                   }
                 >
                   <label>
-                    Department
+                    {ar ? "القسم" : "Department"}
                     <input name="name" required defaultValue={x.name} />
                   </label>
                   <label>
@@ -444,7 +521,13 @@ export function TeamCentre({
                     </select>
                   </label>
                   <button>
-                    {id ? "Update department" : "Create department"}
+                    {ar
+                      ? id
+                        ? "تحديث القسم"
+                        : "إنشاء قسم"
+                      : id
+                        ? "Update department"
+                        : "Create department"}
                   </button>
                 </form>
               ))}
@@ -476,7 +559,7 @@ export function TeamCentre({
                         }
                       >
                         <label>
-                          Job title
+                          {ar ? "المسمى الوظيفي" : "Job title"}
                           <input name="title" defaultValue={p.title} />
                         </label>
                         {(
@@ -497,7 +580,17 @@ export function TeamCentre({
                           ] as [string, string, Row[]][]
                         ).map(([k, label, items]) => (
                           <label key={k}>
-                            {label}
+                            {ar
+                              ? (
+                                  {
+                                    Department: "القسم",
+                                    Manager: "المدير",
+                                    Branch: "الفرع",
+                                    Warehouse: "المستودع",
+                                    "Custom role": "دور مخصص",
+                                  } as Record<string, string>
+                                )[label]
+                              : label}
                             <select name={k} defaultValue={p[k]}>
                               {options(
                                 items,
@@ -526,7 +619,48 @@ export function TeamCentre({
                           />{" "}
                           Require this manager for requisition decisions
                         </label>
-                        <button>Save profile</button>
+                        <label>
+                          <input
+                            type="checkbox"
+                            name="departmentOnly"
+                            value="true"
+                            defaultChecked={p.departmentOnly}
+                          />{" "}
+                          Restrict team directory and follow-ups to this
+                          department
+                        </label>
+                        <label>
+                          {ar ? "بديل الإجازة" : "Vacation cover"}
+                          <select name="deputy" defaultValue={p.deputy}>
+                            {options(
+                              people.filter(
+                                (x) => x.id !== p.id && x.role === p.role,
+                              ),
+                            )}
+                          </select>
+                        </label>
+                        <label>
+                          {ar ? "تاريخ البدء" : "Cover starts"}
+                          <input
+                            name="fromDay"
+                            type="date"
+                            defaultValue={p.fromDay}
+                          />
+                        </label>
+                        <label>
+                          {ar ? "تاريخ الانتهاء" : "Cover ends"}
+                          <input
+                            name="untilDay"
+                            type="date"
+                            defaultValue={p.untilDay}
+                          />
+                        </label>
+                        <p>
+                          Cover applies to follow-ups for up to 90 days.
+                          Approval and payment permissions stay with the
+                          original employee.
+                        </p>
+                        <button>{ar ? "حفظ الملف" : "Save profile"}</button>
                       </form>
                     )}
                   </details>
@@ -557,7 +691,7 @@ export function TeamCentre({
                   }
                 >
                   <label>
-                    Role name
+                    {ar ? "اسم الدور" : "Role name"}
                     <input
                       name="name"
                       defaultValue={data.policies[edit]?.name}
@@ -565,7 +699,7 @@ export function TeamCentre({
                     />
                   </label>
                   <label>
-                    Standard role
+                    {ar ? "الدور الأساسي" : "Standard role"}
                     <select
                       value={base}
                       disabled={!!edit}
@@ -591,10 +725,116 @@ export function TeamCentre({
                       </label>
                     ))}
                   </div>
-                  <button>Save role</button>
+                  <button>{ar ? "حفظ الدور" : "Save role"}</button>
                 </form>
               </>
             )}
+            {admin && tab === "Reviews" && (
+              <>
+                <p>
+                  With two active administrators, profile and role changes
+                  require a second administrator within 48 hours.
+                </p>
+                {entries(data.proposals).map(([id, x]) => (
+                  <details key={id}>
+                    <summary>
+                      {person(x.maker)} · {x.command.action} ·{" "}
+                      {x.command.name || person(x.command.id)} · {x.status}
+                    </summary>
+                    <p>
+                      {x.created} · {x.reason}
+                    </p>
+                    {Object.keys(x.command)
+                      .filter(
+                        (k) =>
+                          !["action", "id", "version"].includes(k) &&
+                          JSON.stringify(x.previous[k] ?? "") !==
+                            JSON.stringify(x.command[k]) &&
+                          (x.previous[k] !== undefined ||
+                            String(x.command[k] || "")),
+                      )
+                      .map((k) => (
+                        <p key={k}>
+                          {k} · {String(x.previous[k] ?? "—")} →{" "}
+                          {String(x.command[k] ?? "—")}
+                        </p>
+                      ))}
+                    {x.status === "Pending" && (
+                      <form
+                        onSubmit={(e) =>
+                          send({ ...fields(e), action: "decision", id })
+                        }
+                      >
+                        <select
+                          required
+                          aria-label="Review decision"
+                          name="status"
+                        >
+                          {x.maker === actor.id ? (
+                            <option>Withdrawn</option>
+                          ) : (
+                            <>
+                              <option value="">Choose a decision</option>
+                              <option>Approved</option>
+                              <option>Rejected</option>
+                            </>
+                          )}
+                        </select>
+                        {reply()}
+                        <button>
+                          {ar ? "تسجيل القرار" : "Record decision"}
+                        </button>
+                      </form>
+                    )}
+                  </details>
+                ))}
+              </>
+            )}
+            {tab === "Supplier requests" &&
+              entries(data.checks).map(([id, x]) => (
+                <details key={id}>
+                  <summary>
+                    Bank callback · {x.supplier} · {x.status}
+                  </summary>
+                  <p>
+                    Verify independently using an established supplier contact.
+                    Record only the external case reference. This does not
+                    change payment instructions.
+                  </p>
+                  {x.events.map((event: Row) => (
+                    <p key={event.at}>
+                      {person(event.by)} · {event.status} · {event.reference}
+                    </p>
+                  ))}
+                  {["Requested", "Verified"].includes(x.status) &&
+                    x.verifier !== actor.id && (
+                      <form
+                        onSubmit={(e) =>
+                          send({ ...fields(e), id, action: "callback" })
+                        }
+                      >
+                        <label>
+                          Case reference
+                          <input required name="note" placeholder="CASE-123" />
+                        </label>
+                        <select
+                          aria-label="Callback decision"
+                          name="status"
+                          required
+                        >
+                          <option value="">Choose</option>
+                          <option>
+                            {x.status === "Requested" ? "Verified" : "Reviewed"}
+                          </option>
+                          <option>Declined</option>
+                        </select>
+                        <button>
+                          {ar ? "تسجيل التحقق" : "Record verification"}
+                        </button>
+                      </form>
+                    )}
+                </details>
+              ))}
             {tab === "Activity" &&
               data.activity.map((x: Row) => (
                 <p key={x.version}>
@@ -604,7 +844,11 @@ export function TeamCentre({
               ))}
             {admin && tab === "Supplier requests" && (
               <details>
-                <summary>Manage supplier contract summaries</summary>
+                <summary>
+                  {ar
+                    ? "إدارة ملخصات عقود الموردين"
+                    : "Manage supplier contract summaries"}
+                </summary>
                 <p>
                   Only the public title and summary will be shared. Internal
                   contract terms remain private.
@@ -620,19 +864,19 @@ export function TeamCentre({
                   }}
                 >
                   <label>
-                    Supplier
+                    {ar ? "المورد" : "Supplier"}
                     <select required name="owner">
                       {options(state.suppliers)}
                     </select>
                   </label>
                   <label>
-                    Contract
+                    {ar ? "العقد" : "Contract"}
                     <select required name="target">
                       {options(state.contracts.filter((x: Row) => x.active))}
                     </select>
                   </label>
                   <label>
-                    Public title
+                    {ar ? "العنوان المنشور" : "Public title"}
                     <input maxLength={100} name="name" required />
                   </label>
                   <textarea
@@ -642,7 +886,7 @@ export function TeamCentre({
                     placeholder="Supplier-visible summary"
                     aria-label="Public contract summary"
                   />
-                  <button>Share summary</button>
+                  <button>{ar ? "مشاركة الملخص" : "Share summary"}</button>
                 </form>
                 {entries(data.shared)
                   .filter(([, x]) => x.active)
@@ -655,7 +899,7 @@ export function TeamCentre({
                             void send({ action: "withdraw", id });
                         }}
                       >
-                        Withdraw
+                        {ar ? "سحب" : "Withdraw"}
                       </button>
                     </p>
                   ))}
@@ -665,16 +909,40 @@ export function TeamCentre({
               (entries(data.tickets).length ? (
                 tickets(data, send)
               ) : (
-                <p>No supplier requests.</p>
+                <p>
+                  {ar ? "لا توجد طلبات من الموردين." : "No supplier requests."}
+                </p>
               ))}
             {tab === "Inbox" && (
               <button
                 onClick={() =>
-                  send({ action: "preferences", muted: !data.muted })
+                  send({
+                    action: "preferences",
+                    muted: !data.muted,
+                    reminders: data.reminders,
+                  })
                 }
               >
                 {data.muted ? "Show unread count" : "Mute unread count"}
               </button>
+            )}
+            {tab === "Inbox" && (
+              <label>
+                {ar ? "التنبيهات غير المقروءة" : "Unread alerts"}
+                <select
+                  value={data.reminders}
+                  onChange={(e) =>
+                    send({
+                      action: "preferences",
+                      muted: data.muted,
+                      reminders: e.target.value,
+                    })
+                  }
+                >
+                  <option value="all">All updates</option>
+                  <option value="priority">Mentions and overdue tasks</option>
+                </select>
+              </label>
             )}
             {tab === "Tasks" && target.id && (
               <form
@@ -689,17 +957,17 @@ export function TeamCentre({
               >
                 <h3>Assign follow-up · {target.id}</h3>
                 <label>
-                  Responsible employee
+                  {ar ? "الموظف المسؤول" : "Responsible employee"}
                   <select required name="owner">
                     {options(people)}
                   </select>
                 </label>
                 <label>
-                  Due date
+                  {ar ? "تاريخ الاستحقاق" : "Due date"}
                   <input type="date" name="due" />
                 </label>
                 <label>
-                  Mention colleagues
+                  {ar ? "الإشارة إلى الزملاء" : "Mention colleagues"}
                   <select multiple name="mentions">
                     {people.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -709,7 +977,7 @@ export function TeamCentre({
                   </select>
                 </label>
                 {reply()}
-                <button>Assign task</button>
+                <button>{ar ? "إسناد المهمة" : "Assign task"}</button>
               </form>
             )}
             {["Inbox", "Tasks"].includes(tab) && (
@@ -721,8 +989,12 @@ export function TeamCentre({
                   <details key={t.id}>
                     <summary>
                       {t.unread ? "● " : ""}
-                      {t.target} · {person(t.owner)} · {t.status} {t.due}{" "}
-                      {t.overdue ? " · Overdue" : ""}
+                      {t.target} · {person(t.owner)}{" "}
+                      {t.cover && " · Cover " + person(t.cover)}{" "}
+                      {t.escalated.length > 0 &&
+                        " · Escalated to " +
+                          t.escalated.map(person).join(", ")}{" "}
+                      · {t.status} {t.due} {t.overdue ? " · Overdue" : ""}
                     </summary>
                     {state[t.collection]?.some?.(
                       (x: Row) => x.id === t.target,
@@ -737,7 +1009,7 @@ export function TeamCentre({
                           })
                         }
                       >
-                        Open document
+                        {ar ? "فتح المستند" : "Open document"}
                       </button>
                     )}
                     {thread(t)}
@@ -745,14 +1017,14 @@ export function TeamCentre({
                       <button
                         onClick={() => send({ id: t.id, action: "seen" })}
                       >
-                        Mark read
+                        {ar ? "تحديد كمقروء" : "Mark read"}
                       </button>
                     )}
                     {!t.overdue && (
                       <button
                         onClick={() => send({ id: t.id, action: "snooze" })}
                       >
-                        Snooze until tomorrow
+                        {ar ? "تأجيل إلى الغد" : "Snooze until tomorrow"}
                       </button>
                     )}
                     <form
@@ -765,9 +1037,11 @@ export function TeamCentre({
                         });
                       }}
                     >
-                      {(admin || t.owner === actor.id) && (
+                      {(admin ||
+                        t.owner === actor.id ||
+                        t.cover === actor.id) && (
                         <label>
-                          Decision
+                          {ar ? "القرار" : "Decision"}
                           <select name="status">
                             <option value="">Reply only</option>
                             <option>Open</option>
@@ -777,7 +1051,7 @@ export function TeamCentre({
                         </label>
                       )}
                       {reply()}
-                      <button>Save reply</button>
+                      <button>{ar ? "حفظ الرد" : "Save reply"}</button>
                     </form>
                     {(admin || t.author === actor.id) && (
                       <form
@@ -786,7 +1060,7 @@ export function TeamCentre({
                         }
                       >
                         <label>
-                          Reassign to
+                          {ar ? "إعادة الإسناد إلى" : "Reassign to"}
                           <select required name="owner">
                             {options(people)}
                           </select>
@@ -797,7 +1071,7 @@ export function TeamCentre({
                           aria-label="New deadline"
                         />
                         {reply()}
-                        <button>Reassign</button>
+                        <button>{ar ? "إعادة الإسناد" : "Reassign"}</button>
                       </form>
                     )}
                   </details>
@@ -821,15 +1095,33 @@ export function TeamCentre({
                 </h3>
                 <p>
                   {data.pulse && new Date(data.pulse).toLocaleString()} ·{" "}
-                  {admin ? "Company" : "Personal"} delegated jobs · Up to 100,
-                  active first
+                  {admin ? "Company" : "Personal"} delegated jobs · Page{" "}
+                  {jobPage + 1}, active first
                 </p>
+                <div className="team-tabs">
+                  <button
+                    disabled={!jobPage}
+                    onClick={() => changePage(jobPage - 1)}
+                  >
+                    {ar ? "الأعمال السابقة" : "Previous jobs"}
+                  </button>
+                  <button
+                    disabled={!data.moreJobs}
+                    onClick={() => changePage(jobPage + 1)}
+                  >
+                    {ar ? "الأعمال التالية" : "Next jobs"}
+                  </button>
+                </div>
                 {!actor.custom && (
                   <>
-                    <button onClick={() => run()}>Plan new work</button>
+                    <button onClick={() => run()}>
+                      {ar ? "تخطيط عمل جديد" : "Plan new work"}
+                    </button>
                     <details>
                       <summary>
-                        Available workflows · preview before confirmation
+                        {ar
+                          ? "سير العمل المتاح · معاينة قبل التأكيد"
+                          : "Available workflows · preview before confirmation"}
                       </summary>
                       <div className="team-tabs">
                         {agentActions
@@ -867,6 +1159,27 @@ export function TeamCentre({
                           </span>
                         ))}
                       </p>
+                      {j.recovery && j.owner === actor.id && !actor.custom && (
+                        <button
+                          onClick={() =>
+                            run(
+                              (
+                                {
+                                  orders: "purchase",
+                                  forecast: "forecast",
+                                  replenish: "replenish",
+                                  submit: "submit",
+                                  invite: "rfqDraft",
+                                  chase: "followups",
+                                  rfqSend: "rfqSend",
+                                } as Record<string, string>
+                              )[j.goal],
+                            )
+                          }
+                        >
+                          {ar ? "بدء مراجعة جديدة" : "Start fresh review"}
+                        </button>
+                      )}
                       {admin && (
                         <button
                           onClick={() => {
@@ -874,7 +1187,7 @@ export function TeamCentre({
                             view("Tasks");
                           }}
                         >
-                          Assign review
+                          {ar ? "إسناد المراجعة" : "Assign review"}
                         </button>
                       )}
                       {admin &&
@@ -893,7 +1206,11 @@ export function TeamCentre({
                             }}
                           >
                             {reply()}
-                            <button>Cancel pending work</button>
+                            <button>
+                              {ar
+                                ? "إلغاء العمل المعلق"
+                                : "Cancel pending work"}
+                            </button>
                           </form>
                         )}
                     </details>

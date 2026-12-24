@@ -1,46 +1,47 @@
 """Post-commit invalidation only. A clock check covers other API processes and workers."""
 
 import asyncio
-import threading
+import logging
+from contextlib import asynccontextmanager, suppress
+import psycopg
 from collections import defaultdict
 from fastapi import Depends
 from fastapi.responses import StreamingResponse
-from sqlalchemy import event
+from .config import settings
 from .auth import staff
-from .db import Session, database
-from .models import TeamEntry, Tenant
+from .db import database
 
 _channels = defaultdict(set)
-_lock = threading.Lock()
 
 
-@event.listens_for(Session, "before_flush")
-def remember(session, *_):
-    changed = session.info.setdefault("changed_companies", set())
-    for row in session.new | session.dirty:
-        if isinstance(row, Tenant):
-            changed.add(row.id)
-        if isinstance(row, TeamEntry) and row.kind == "meta":
-            changed.add(row.tenant_id)
+async def relay():
+    """One listener per API process. The browser still polls after a disconnect."""
+    url = settings().database_url.replace("postgresql+psycopg://", "postgresql://", 1)
+    while True:
+        try:
+            async with await psycopg.AsyncConnection.connect(
+                url, autocommit=True, connect_timeout=5
+            ) as connection:
+                await connection.execute("LISTEN lf_refresh")
+                async for event in connection.notifies():
+                    for signal in tuple(_channels.get(event.payload, ())):
+                        signal.set()
+        except (psycopg.Error, OSError):
+            logging.getLogger(__name__).warning(
+                "Workspace listener reconnecting. Timed refresh remains available."
+            )
+            await asyncio.sleep(5)
 
 
-@event.listens_for(Session, "after_rollback")
-def forget(session):
-    session.info.pop("changed_companies", None)
-
-
-@event.listens_for(Session, "after_commit")
-def publish(session):
-    if session.in_nested_transaction():
-        return
-    for company in session.info.pop("changed_companies", ()):
-        with _lock:
-            subscribers = tuple(_channels.get(company, ()))
-        for loop, signal in subscribers:
-            try:
-                loop.call_soon_threadsafe(signal.set)
-            except RuntimeError:
-                pass
+@asynccontextmanager
+async def lifespan(app):
+    listener = asyncio.create_task(relay())
+    try:
+        yield
+    finally:
+        listener.cancel()
+        with suppress(asyncio.CancelledError):
+            await listener
 
 
 async def updates(u=Depends(staff), db=Depends(database)):
@@ -51,9 +52,7 @@ async def updates(u=Depends(staff), db=Depends(database)):
     async def stream():
         loop = asyncio.get_running_loop()
         signal = asyncio.Event()
-        pair = (loop, signal)
-        with _lock:
-            _channels[company].add(pair)
+        _channels[company].add(signal)
         try:
             yield b": ready\n\n"
             deadline = loop.time() + 25
@@ -65,9 +64,8 @@ async def updates(u=Depends(staff), db=Depends(database)):
                 signal.clear()
                 yield b"data: refresh\n\n"
         finally:
-            with _lock:
-                _channels[company].discard(pair)
-                if not _channels[company]:
-                    del _channels[company]
+            _channels[company].discard(signal)
+            if not _channels[company]:
+                del _channels[company]
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})

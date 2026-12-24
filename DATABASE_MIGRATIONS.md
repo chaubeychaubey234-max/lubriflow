@@ -15,3 +15,7 @@ The upgrade test populates a tenant at 0018, adds a disabled reviewer and acknow
 ## Migration 0021
 
 Adds company-scoped team entries and a worker heartbeat table. No existing company is opted into a custom role or manager gate. Update the API and workers together after migration. Earlier versions cannot enforce these restrictions. A downgrade removes profiles, permission rules, assignments, conversations, published summaries and event history. Preserve and test a full backup before changes to a populated environment.
+
+## Migration 0022
+
+Adds transaction-aware PostgreSQL notifications for workspace revisions, team changes and agent receipts. Each API process uses one listener connection. Use a direct or session-pooled connection for LISTEN. The clock endpoint continues to work during listener outages. Downgrading 0022 removes triggers and the notification function without deleting company records.

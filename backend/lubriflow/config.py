@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     backup_bucket: str = ""
     backup_endpoint_url: str = ""
     backup_status_path: str = ""
+    scan_uploads: bool = False
     messaging_live: bool = False
     oidc_issuer: str = ""
     oidc_client_id: str = ""

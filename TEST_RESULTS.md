@@ -56,3 +56,9 @@ With another review site already running, build with API_INTERNAL_URL=http://127
 Migration 0021, isolated PostgreSQL, existing tenant upgrade and fresh installation passed. The full API and domain run passed 740 tests. Six JavaScript tests, TypeScript, Ruff and the isolated production build passed. The Chrome run printed 21 passing checks including the concurrent administrator and buyer task exchange, phone-width task view, department hierarchy, role creation, supplier conversation, finance and purchasing workflows. The private preview also passed administrator, buyer and supplier sign-in checks and displayed a current worker heartbeat.
 
 See [review instructions and boundaries](TEAM_OPERATIONS.md). The two-session check does not measure peak employee load. External provider acceptance and broad device, financial and security verification remain outstanding.
+
+## Team review follow-up
+
+Migration 0022 and the existing-company upgrade passed in the isolated PostgreSQL harness. 748 backend tests passed, including independent review, stale changes, time-bounded cover, department boundaries, three reporting levels, supplier callback decisions, missing scanner and a PostgreSQL notification received on a second connection. Six JavaScript tests, lint and the production build passed. Chrome printed 21 passing checks with the alternate local build and the team scenarios enabled.
+
+Reproduce with the database command in TEAM_OPERATIONS.md, then build with API_INTERNAL_URL=http://127.0.0.1:58323 and run the database harness with --browser --alternate --with-team. The listener test does not establish multi-region failover or sustained load capacity. Actual antivirus, identity and bank provider acceptance remain outstanding.

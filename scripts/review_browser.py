@@ -60,7 +60,7 @@ def browser(directory, env):
         path = subprocess.check_output(
             [sys.executable, root / "scripts/preview_company.py"], cwd=directory, env=env, text=True
         ).strip()
-        if "--team" in sys.argv:
+        if "--team" in sys.argv or "--with-team" in sys.argv:
             subprocess.run(
                 ["node", root / "frontend/tests/team.cjs", str(Path(directory) / path)],
                 env=env,

@@ -1,7 +1,7 @@
 """Company directory, document work, supplier conversations and job supervision."""
 
 from datetime import date, timedelta
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy import select
 from .auth import staff, current_user, role
@@ -13,6 +13,7 @@ from .accounting import invoice_open
 from .models import TeamEntry, AssistPlan, WorkerPulse, Tenant, uid, now
 from .repository import load, tenant_lock
 from .team_events import updates
+from .team_rules import active_cover, coverage, escalation, review_config
 from .team_access import choices, enforce
 
 router = APIRouter(prefix="/api", tags=["Team"])
@@ -57,6 +58,11 @@ class Change(BaseModel):
     category: str = ""
     status: str = ""
     muted: bool = False
+    deputy: str = ""
+    fromDay: date | None = None
+    untilDay: date | None = None
+    reminders: str = "all"
+    departmentOnly: bool = False
     mentions: list[str] = Field(default_factory=list, max_length=20)
 
 
@@ -123,7 +129,18 @@ def directory(db, c):
     for key, p in rows(db, c, "person").items():
         if key in people:
             people[key].update(p)
+    active_cover(db, c, people)
     return people
+
+
+def in_scope(people, u, t):
+    me = people.get(u.id, {})
+    if u.role == "admin" or not me.get("departmentOnly"):
+        return True
+    return bool(me.get("department")) and all(
+        people.get(i, {}).get("department") == me["department"]
+        for i in (t["author"], t["owner"], *t["mentions"])
+    )
 
 
 def visible(u, t):
@@ -151,7 +168,7 @@ def clock(u=Depends(staff), db=Depends(database)):
 
 
 @router.get("/team")
-def dashboard(u=Depends(staff), db=Depends(database)):
+def dashboard(u=Depends(staff), db=Depends(database), page: int = Query(0, ge=0, le=10000)):
     c = u.tenant_id
     tenant_lock(db, c, read_only=True)
     people = directory(db, c)
@@ -162,10 +179,17 @@ def dashboard(u=Depends(staff), db=Depends(database)):
     )
     if not admin:
         jobs = jobs.where(AssistPlan.user_id == u.id)
-    jobs = jobs.order_by(
-        AssistPlan.receipt["status"].astext.in_(ACTIVE).desc(),
-        AssistPlan.receipt["confirmedAt"].astext.desc(),
-    ).limit(100)
+    jobs = (
+        jobs.order_by(
+            AssistPlan.receipt["status"].astext.in_(ACTIVE).desc(),
+            AssistPlan.receipt["confirmedAt"].astext.desc(),
+        )
+        .order_by(AssistPlan.id)
+        .offset(page * 50)
+        .limit(51)
+    )
+    job_rows = list(db.scalars(jobs))
+    preferences = read(db, c, "preferences", u.id)
     seen = {
         i: d
         for i, d in db.execute(
@@ -181,11 +205,16 @@ def dashboard(u=Depends(staff), db=Depends(database)):
         owner = people.get(t["owner"], {})
         overdue = bool(t["due"] and t["due"] < today() and t["status"] != "Done")
         supervisor = owner.get("manager")
+        cover = owner.get("cover") if t["status"] != "Done" else None
+        chain = escalation(people, t["owner"], t["due"], today()) if overdue else []
+        if not in_scope(people, u, t):
+            continue
         mine = (
             u.id == t["owner"]
             or u.id in t["mentions"]
             or u.id == t["author"]
-            or (overdue and u.id == supervisor)
+            or u.id == cover
+            or u.id in chain
             or (admin and not owner)
         )
         if not mine and not admin and supervisor != u.id:
@@ -198,7 +227,11 @@ def dashboard(u=Depends(staff), db=Depends(database)):
                 mine=mine,
                 overdue=overdue,
                 unassigned=not owner,
-                unread=mine and pref.get("at") != t["at"],
+                cover=cover,
+                escalated=chain,
+                unread=mine
+                and (pref.get("at") != t["at"] or (overdue and pref.get("day") != today()))
+                and (preferences.get("reminders", "all") == "all" or overdue or u.id in t["mentions"]),
                 snoozed=(pref.get("until") or "") > today() and not overdue,
             )
         )
@@ -216,13 +249,21 @@ def dashboard(u=Depends(staff), db=Depends(database)):
             if admin or p["id"] == u.id
             else {k: p[k] for k in ("id", "name", "title", "role", "department", "manager") if k in p}
             for p in people.values()
+            if admin
+            or not people[u.id].get("departmentOnly")
+            or p.get("department") == people[u.id].get("department")
         ],
         shared=rows(db, c, "summary") if admin else {},
         departments=rows(db, c, "department"),
         policies=rows(db, c, "policy") if admin else {},
         choices={r: choices(r) for r in sorted(STAFF_ROLES - {"admin"})} if admin else {},
         tasks=tasks,
-        muted=read(db, c, "preferences", u.id).get("muted", False),
+        muted=preferences.get("muted", False),
+        reminders=preferences.get("reminders", "all"),
+        checks=rows(db, c, "callback") if u.role in ("admin", "finance") else {},
+        proposals=rows(db, c, "proposal") if admin else {},
+        moreJobs=len(job_rows) > 50,
+        jobPage=page,
         tickets=rows(db, c, "ticket") if u.role in ("admin", "finance", "buyer") else {},
         activity=list(db.scalars(events)) if admin else [],
         pulse=pulse.seen if pulse else None,
@@ -246,7 +287,7 @@ def dashboard(u=Depends(staff), db=Depends(database)):
                     )
                 },
             )
-            for j in db.scalars(jobs)
+            for j in job_rows[:50]
         ],
     )
 
@@ -264,8 +305,16 @@ def change(b: Change, u=Depends(staff), db=Depends(database)):
     people = directory(db, c)
     key = b.id or uid()
     a = b.action
-    if a in ("person", "department", "policy", "cancel"):
+    if a in ("person", "department", "policy", "cancel", "decision"):
         role(u, "admin")
+        require(people.get(u.id, {}).get("role") == "admin", "Administrator access changed.")
+        if a in ("person", "policy", "decision"):
+            command, pending = review_config(db, c, people, u, b, read, write)
+            if pending:
+                return dict(finish(db, u, b, pending), pending=a != "decision")
+            b = command
+            a = b.action
+            key = b.id or uid()
     if a == "department":
         tree = rows(db, c, a)
         require(
@@ -279,6 +328,8 @@ def change(b: Change, u=Depends(staff), db=Depends(database)):
     elif a == "person":
         require(key in people, "Choose an active employee.")
         check_chain(people, key, b.manager, "manager")
+        require(not b.departmentOnly or b.department, "Select a department before limiting team scope.")
+        cover = coverage(db, c, people, b)
         if b.managerReview:
             require(
                 b.manager in people and people[b.manager]["role"] in ("approver", "admin"),
@@ -308,17 +359,21 @@ def change(b: Change, u=Depends(staff), db=Depends(database)):
             c,
             a,
             key,
-            b.model_dump(
-                include={
-                    "title",
-                    "department",
-                    "manager",
-                    "policy",
-                    "branch",
-                    "warehouse",
-                    "managerReview",
-                    "ceiling",
-                }
+            dict(
+                cover,
+                **b.model_dump(
+                    include={
+                        "title",
+                        "department",
+                        "manager",
+                        "policy",
+                        "branch",
+                        "warehouse",
+                        "managerReview",
+                        "ceiling",
+                        "departmentOnly",
+                    }
+                ),
             ),
         )
     elif a == "policy":
@@ -334,7 +389,8 @@ def change(b: Change, u=Depends(staff), db=Depends(database)):
         write(db, c, a, key, dict(name=b.name, base=b.base, actions=sorted(set(b.actions))))
     elif a == "preferences":
         key = u.id
-        write(db, c, a, key, dict(muted=b.muted))
+        require(b.reminders in ("all", "priority"), "Choose a supported notification preference.")
+        write(db, c, a, key, dict(muted=b.muted, reminders=b.reminders))
     elif a == "cancel":
         job = db.scalar(
             select(AssistPlan)
@@ -386,6 +442,38 @@ def change(b: Change, u=Depends(staff), db=Depends(database)):
         require(summary.get("active"), "Summary already withdrawn or missing.")
         write(db, c, "summary", key, dict(summary, active=False, withdrawn=now().isoformat()))
         notify_supplier(db, c, summary["supplier"])
+    elif a == "callback":
+        role(u, "admin", "finance")
+        enforce(db, u, "comment")
+        check = read(db, c, "callback", key)
+        require(check and check["status"] in ("Requested", "Verified"), "Request unavailable.")
+        require(
+            b.status in ("Verified", "Declined", "Reviewed") and b.note,
+            "Choose a decision with a verification reference.",
+        )
+        if b.status == "Verified":
+            require(check["status"] == "Requested", "Already verified.")
+        if check["status"] == "Verified":
+            require(check["verifier"] != u.id, "Independent review required.")
+        if b.status == "Reviewed":
+            require(check["status"] == "Verified", "Verify with the supplier first.")
+        import re
+
+        require(
+            re.fullmatch(r"[a-zA-Z]{2,12}-[0-9]{1,8}", b.note),
+            "Use a case reference such as CASE-123. Never enter account details.",
+        )
+        event = dict(by=u.id, reference=b.note, at=now().isoformat(), status=b.status)
+        write(
+            db,
+            c,
+            "callback",
+            key,
+            dict(
+                check, status=b.status, verifier=check.get("verifier", u.id), events=check["events"] + [event]
+            ),
+        )
+        notify_supplier(db, c, check["supplier"])
     elif a == "ticket":
         role(u, "admin", "buyer", "finance")
         enforce(db, u, "comment")
@@ -419,10 +507,20 @@ def change(b: Change, u=Depends(staff), db=Depends(database)):
             )
         else:
             t = read(db, c, "task", key)
-        require(t and visible(u, t), "Task unavailable.")
+        require(t and visible(u, t) and in_scope(people, u, t), "Task unavailable.")
+        cover = people.get(t["owner"], {}).get("cover") if t["status"] != "Done" else None
+        chain = escalation(people, t["owner"], t["due"], today()) if t["status"] != "Done" else []
         require(
             u.role == "admin"
-            or u.id in (t["owner"], t["author"], *t["mentions"], people.get(t["owner"], {}).get("manager")),
+            or u.id
+            in (
+                cover,
+                *chain,
+                t["owner"],
+                t["author"],
+                *t["mentions"],
+                people.get(t["owner"], {}).get("manager"),
+            ),
             "Task unavailable.",
         )
         if a in ("seen", "snooze"):
@@ -433,6 +531,7 @@ def change(b: Change, u=Depends(staff), db=Depends(database)):
                 u.id + ":" + key,
                 dict(
                     at=t["at"],
+                    day=today(),
                     until=(date.fromisoformat(today()) + timedelta(days=1)).isoformat()
                     if a == "snooze"
                     else "",
@@ -449,16 +548,20 @@ def change(b: Change, u=Depends(staff), db=Depends(database)):
         if a in ("assign", "task"):
             from types import SimpleNamespace
 
+            require(in_scope(people, u, t), "Assignment outside department.")
+
             for i in [t["owner"], *t["mentions"]]:
                 require(
                     i in people
                     and people[i]["role"] != "viewer"
-                    and visible(SimpleNamespace(**people[i]), t),
+                    and visible(SimpleNamespace(**people[i]), t)
+                    and in_scope(people, SimpleNamespace(**people[i]), t),
                     "Employee cannot access this task.",
                 )
         if a == "status":
             require(
-                (u.id == t["owner"] or u.role == "admin") and b.status in ("Open", "In progress", "Done"),
+                (u.id in (t["owner"], cover) or u.role == "admin")
+                and b.status in ("Open", "In progress", "Done"),
                 "Only assigned employees or admins can update status.",
             )
             t = dict(t, status=b.status)
@@ -477,6 +580,14 @@ def change(b: Change, u=Depends(staff), db=Depends(database)):
     else:
         raise HTTPException(400, "Unknown team operation.")
     return finish(db, u, b, key)
+
+
+@router.get("/portal/clock")
+def supplier_clock(u=Depends(current_user), db=Depends(database)):
+    role(u, "supplier")
+    return dict(
+        version=portal_version(db, u.tenant_id, u.supplier_id), revision=db.get(Tenant, u.tenant_id).revision
+    )
 
 
 @router.get("/portal/service")
@@ -517,6 +628,11 @@ def service(u=Depends(current_user), db=Depends(database)):
         )
     return dict(
         version=portal_version(db, c, u.supplier_id),
+        callbacks=[
+            dict(status=r["status"], created=r["created"])
+            for r in rows(db, c, "callback").values()
+            if r["supplier"] == u.supplier_id
+        ],
         summaries=[
             {k: r[k] for k in ("title", "text", "at")}
             for r in rows(db, c, "summary").values()
@@ -543,6 +659,24 @@ def contact(b: Change, u=Depends(current_user), db=Depends(database)):
     )
     get(s, "suppliers", u.supplier_id)
     key = b.id or uid()
+    if b.action == "callback":
+        require(not b.id and not b.note, "Request a callback without submitting account details.")
+        require(
+            not any(
+                r["supplier"] == u.supplier_id and r["status"] in ("Requested", "Verified")
+                for r in rows(db, c, "callback").values()
+            ),
+            "A callback is already pending.",
+        )
+        write(
+            db,
+            c,
+            "callback",
+            key,
+            dict(supplier=u.supplier_id, created=now().isoformat(), status="Requested", events=[]),
+        )
+        notify_supplier(db, c, u.supplier_id)
+        return finish(db, u, b, key)
     require(b.action == "contact", "Invalid request.")
     if b.id:
         t = read(db, c, "ticket", key)

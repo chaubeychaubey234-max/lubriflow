@@ -5,7 +5,9 @@ const assert = require("node:assert/strict");
   const browser = await chromium.launch({ channel: "chrome" });
   try {
     const base = process.env.APP_ORIGIN;
-    assert.equal(base, "http://127.0.0.1:3324");
+    assert.ok(
+      ["http://127.0.0.1:3324", "http://127.0.0.1:3321"].includes(base),
+    );
     const accounts = fs.readFileSync(process.argv[2], "utf8").split("\n");
     async function login(role) {
       const [, email, pass] = accounts

@@ -33,7 +33,9 @@ from .control import router as control_router
 from .assist import router as assist_router
 from starlette.middleware.sessions import SessionMiddleware
 
-app = FastAPI(title="LubriFlow API", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
+from .team_events import lifespan
+
+app = FastAPI(lifespan=lifespan,title="LubriFlow API", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 logger = logging.getLogger("lubriflow")
 
 
@@ -512,6 +514,8 @@ async def store_file(collection,target,revision,file,user,db):
         else None
     )
     require(kind is not None, "Upload a PDF, PNG or JPEG document.")
+    from .file_review import inspect_file
+    scan=await inspect_file(data,settings())
     tenant = tenant_lock(db, user.tenant_id)
     require(tenant.revision == revision, "Workspace changed. Refresh before saving.")
     s = load(db, tenant)
@@ -521,7 +525,7 @@ async def store_file(collection,target,revision,file,user,db):
     key = put_document(user.tenant_id, data)
     try:
         doc = dict(
-            id=identifier(s, "DOC"),
+            id=identifier(s, "DOC"),scan=scan,
             collection=collection,
             target=target,
             key=key,
