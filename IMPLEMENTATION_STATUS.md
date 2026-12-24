@@ -1,5 +1,7 @@
 # Delivery tracker
 
+See [Team operations](TEAM_OPERATIONS.md) for subsequent directory, access, collaboration, supplier and agent changes on top of the finance review. The earlier phase numbers below refer to the original audit roadmap.
+
 Finance review branch codex/finance-review continues from b43c259 and the f88cfe5 audit. Synthetic review only. The original 11 issues have targeted code changes. End-to-end sign-off remains open. The wider twelve-phase request is incomplete.
 
 | Phase | Delivered and evidence | Next work |

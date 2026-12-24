@@ -21,7 +21,7 @@ def provision():
         cfg.environment != "test"
         or cfg.messaging_live
         or url.database != "lubriflow_test"
-        or cfg.app_origin not in {"http://127.0.0.1:3317", "http://127.0.0.1:3321"}
+        or cfg.app_origin not in {"http://127.0.0.1:3317", "http://127.0.0.1:3321", "http://127.0.0.1:3324"}
     ):
         raise SystemExit("Use the isolated local preview with disabled messaging.")
     s = new_uae_company("Harbour Trading · Demo")

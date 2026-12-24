@@ -50,3 +50,9 @@ The finance review adds 16 backend cases since b43c259. Coverage includes exact 
 The final isolated Chrome run passed all 12 existing workflows and six additional checks in the role runner. They covered buyer ownership, polling recovery, clearing an overdue review, restricted payment input and exiting a preview, a pending proposal after confirmation and reload, and invoice evidence plus the cash outlook in Assist. All eight roles completed the navigation checks. The finance screen was checked in English and Arabic. Browser coverage does not establish the correctness of every report row, print format or translated error. A stale admin tab correctly rejected a language update after finance saved a proposal. The test now refreshes that tab before changing company settings.
 
 With another review site already running, build with API_INTERNAL_URL=http://127.0.0.1:58323 and run the browser harness with both --browser and --alternate. It binds the frontend to 127.0.0.1:3321. The ordinary commands above use the original port pair.
+
+## Team operations review
+
+Migration 0021, isolated PostgreSQL, existing tenant upgrade and fresh installation passed. The full API and domain run passed 740 tests. Six JavaScript tests, TypeScript, Ruff and the isolated production build passed. The Chrome run printed 21 passing checks including the concurrent administrator and buyer task exchange, phone-width task view, department hierarchy, role creation, supplier conversation, finance and purchasing workflows. The private preview also passed administrator, buyer and supplier sign-in checks and displayed a current worker heartbeat.
+
+See [review instructions and boundaries](TEAM_OPERATIONS.md). The two-session check does not measure peak employee load. External provider acceptance and broad device, financial and security verification remain outstanding.

@@ -85,14 +85,18 @@ def staff(request: Request, user=Depends(current_user), db=Depends(database)):
     cfg = settings()
     if (cfg.environment == 'production' or cfg.require_privileged_mfa) and selected_role in {'admin', 'finance'} and not user.mfa_secret:
         raise HTTPException(403, 'MFA enrollment required before privileged company access.')
+    from .team_access import policy
+    custom = policy(db, tenant_id, user.id, selected_role)
+    if custom is not None and request.method != "GET" and request.url.path not in ("/api/workspace", "/api/team"):
+        raise HTTPException(403,"This custom role cannot run separate automation or administrative operations.")
     # Request-local authorization context; never assign tenant/role on the persistent identity.
-    return SimpleNamespace(id=user.id, name=user.name, email=user.email,
+    return SimpleNamespace(custom=custom,id=user.id, name=user.name, email=user.email,
                            tenant_id=tenant_id, role=selected_role, active=user.active,
                            supplier_id=None, home_tenant_id=user.tenant_id)
 
 
 def actor(user):
-    return dict(id=user.id, name=user.name, role=user.role)
+    return dict(id=user.id, name=user.name, role=user.role, **({"custom":user.custom} if getattr(user,"custom",None) is not None else {}))
 
 
 def role(user, *roles):

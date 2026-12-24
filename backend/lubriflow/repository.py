@@ -196,6 +196,9 @@ def execute(db, tenant_id, actor, action, data, request_id, revision=None, *, ex
         # Recheck the exact command under the tenant lock, after idempotent replay.
         require((action, data) in automation_plan(s),
                 "Scheduled action is no longer eligible. Review the current workspace.")
+    if action in {"approvePR","rejectPR","approve"}:
+        from .team_access import check_decision
+        check_decision(db,tenant_id,actor,s,action,data)
     if action == "delegateApproval":
         from .models import User
         require(actor["role"] == "admin", "Only administrators can assign approval substitutes.")

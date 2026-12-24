@@ -8,12 +8,14 @@ import shutil
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-web = root / "frontend/.next/standalone"
+web = root / ("frontend/.team-build/standalone" if "--team" in sys.argv else "frontend/.next/standalone")
 
 
 def browser(directory, env):
     alternate = "--alternate" in sys.argv
     web_port, api_port = ("3321", "58323") if alternate else ("3317", "58321")
+    if "--team" in sys.argv:
+        web_port, api_port = "3324", "58326"
     origin = "http://127.0.0.1:" + web_port
     env.update(
         APP_ORIGIN=origin,
@@ -21,7 +23,7 @@ def browser(directory, env):
         HOSTNAME="127.0.0.1",
         PORT=web_port,
     )
-    shutil.copytree(root / "frontend/.next/static", web / ".next/static", dirs_exist_ok=True)
+    shutil.copytree(web.parent / "static", web / web.parent.name / "static", dirs_exist_ok=True)
     processes = []
     try:
         for cmd, url in [
@@ -58,6 +60,13 @@ def browser(directory, env):
         path = subprocess.check_output(
             [sys.executable, root / "scripts/preview_company.py"], cwd=directory, env=env, text=True
         ).strip()
+        if "--team" in sys.argv:
+            subprocess.run(
+                ["node", root / "frontend/tests/team.cjs", str(Path(directory) / path)],
+                env=env,
+                cwd=directory,
+                check=True,
+            )
         subprocess.run(
             ["node", root / "frontend/tests/roles.cjs", str(Path(directory) / path)],
             env=env,

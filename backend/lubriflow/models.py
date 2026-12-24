@@ -259,3 +259,19 @@ class ReviewEvent(Base):
     note: Mapped[str] = mapped_column(String(400))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=now)
     __table_args__ = (Index("ix_review_scope","tenant_id","reference","created_at"),)
+
+
+class TeamEntry(Base):
+    """Company-scoped directory, work records and immutable activity events."""
+    __tablename__ = "team_entries"
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(24), primary_key=True)
+    ref: Mapped[str] = mapped_column(String(100), primary_key=True)
+    data: Mapped[dict] = mapped_column(JSONB)
+    updated: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class WorkerPulse(Base):
+    __tablename__ = "worker_pulses"
+    name: Mapped[str] = mapped_column(String(32), primary_key=True)
+    seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))

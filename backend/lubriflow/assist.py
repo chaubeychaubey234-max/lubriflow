@@ -784,6 +784,8 @@ def run_order_job(db, tenant, plan):
             db.get(CompanyMembership, (user.id, company), with_for_update=True)
             company_role(db, user, company)
         current = company_role(db, user, tenant.id)
+        from .team_access import policy
+        require(policy(db,tenant.id,user.id,current) is None,"Custom role now restricts delegated work.")
         require(current == plan.receipt["role"], "Role changed.")
         cfg = settings()
         if current in ("admin", "finance") and (

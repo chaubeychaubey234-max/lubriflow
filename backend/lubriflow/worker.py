@@ -97,7 +97,15 @@ def main():
         saver.setup()
         graph = build_graph(saver)
         pending = None
+        last_seen = None
         while True:
+            if last_seen is None or time.monotonic()-last_seen >= 15:
+                from sqlalchemy.dialects.postgresql import insert
+                from .models import WorkerPulse
+                with Session.begin() as db:
+                    db.execute(insert(WorkerPulse).values(name="main",seen=now()).on_conflict_do_update(
+                        index_elements=["name"],set_={"seen":now()}))
+                last_seen=time.monotonic()
             if settings().quote_mail_monitor and (pending is None or pending.done()):
                 if pending and pending.exception():
                     logger.error("Quotation monitor failed. Check database and mailbox settings.")

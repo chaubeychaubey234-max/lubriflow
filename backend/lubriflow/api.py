@@ -12,6 +12,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, delete, text as sql_text
 from sqlalchemy.exc import IntegrityError
+from .team import router as team_router
+from .team_access import enforce
 from .config import settings
 from .db import database
 from .models import Tenant, User, LoginSession, AutomationRun, now
@@ -76,6 +78,7 @@ app.include_router(companies_router)
 app.include_router(uae_tax_router)
 app.include_router(uae_compliance_router)
 app.include_router(assist_router)
+app.include_router(team_router)
 app.include_router(control_router)
 
 
@@ -182,6 +185,8 @@ def bank_match_suggestions(statement_id: str, user=Depends(staff), db=Depends(da
 def visible_document(user, doc):
     if user.role in {"admin", "finance"}:
         return True
+    if doc.get("portalSupplier"):
+        return False
     return doc["collection"] != "invoices" and (
         user.role in {"buyer", "approver"} or doc.get("actor") == user.id
         or (doc["collection"] == "receipts" and user.role in {"stores", "quality"})
@@ -291,7 +296,7 @@ _workspace_lock = Lock()
 def workspace(user=Depends(staff), db=Depends(database)):
     tenant = tenant_lock(db, user.tenant_id, read_only=True)
     # Authenticate and resolve membership on every request, including warm reads.
-    key = (tenant.id, tenant.revision, user.id, user.role, user.name)
+    key = (tenant.id, tenant.revision, user.id, user.role, user.name, str(getattr(user,'custom',None)))
     with _workspace_lock:
         cached = _workspace_cache.get(key)
         if cached and cached[0] > monotonic():
@@ -310,6 +315,8 @@ def workspace(user=Depends(staff), db=Depends(database)):
 def command(body: Command, user=Depends(staff), db=Depends(database)):
     # Filter the command's flushed state through the same role checks as a GET.
     # Replayed requests need the current workspace, not the historical response.
+    tenant_lock(db,user.tenant_id)
+    enforce(db,user,body.action)
     saved = {}
     result, revision, duplicate = execute(
         db, user.tenant_id, actor(user), body.action, body.data, body.requestId, body.revision,
@@ -438,6 +445,8 @@ def disable_user(user_id: str, user=Depends(staff), db=Depends(database)):
     tenant = tenant_lock(db, user.tenant_id)
     target = db.scalar(select(User).where(User.id == user_id, User.tenant_id == user.tenant_id))
     require(target is not None, "User not found.")
+    from .team import offboard
+    offboard(db,user,user_id)
     target.active = False
     db.execute(delete(LoginSession).where(LoginSession.user_id == target.id))
     s = load(db, tenant)
@@ -481,6 +490,16 @@ async def upload(
         collection in actions and allowed(actor(user), actions[collection]),
         "Your role cannot attach to this record.",
     )
+    return await store_file(collection,target,revision,file,user,db)
+
+
+@app.post("/api/portal/file")
+async def supplier_file(target:str=Form(),revision:int=Form(),file:UploadFile=File(),user=Depends(current_user),db=Depends(database)):
+    role(user,"supplier")
+    return await store_file("portalSubmissions",target,revision,file,user,db)
+
+
+async def store_file(collection,target,revision,file,user,db):
     data = await file.read(10_000_001)
     require(0 < len(data) <= 10_000_000, "File must be between 1 byte and 10 MB.")
     kind = (
@@ -496,7 +515,9 @@ async def upload(
     tenant = tenant_lock(db, user.tenant_id)
     require(tenant.revision == revision, "Workspace changed. Refresh before saving.")
     s = load(db, tenant)
-    get(s, collection, target)
+    target_record=get(s, collection, target)
+    if user.role=="supplier":
+        require(target_record.get("supplier")==user.supplier_id,"Submission unavailable.")
     key = put_document(user.tenant_id, data)
     try:
         doc = dict(
@@ -510,6 +531,8 @@ async def upload(
             sha256=hashlib.sha256(data).hexdigest(),
             actor=user.id,
         )
+        if user.role=="supplier":
+            doc["portalSupplier"]=user.supplier_id
         s["attachments"].insert(0, doc)
         audit(s, user, "Document uploaded", doc["id"])
         save(db, tenant, s)

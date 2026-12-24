@@ -26,6 +26,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`RELEASE_NOTES.md`](../RELEASE_NOTES.md)
 - [`ROLE_PERMISSION_MATRIX.md`](../ROLE_PERMISSION_MATRIX.md)
 - [`SECURITY.md`](../SECURITY.md)
+- [`TEAM_OPERATIONS.md`](../TEAM_OPERATIONS.md)
 - [`TEST_RESULTS.md`](../TEST_RESULTS.md)
 - [`alembic.ini`](../alembic.ini)
 - [`compose.yaml`](../compose.yaml)
@@ -93,6 +94,9 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/lubriflow/security.py`](../backend/lubriflow/security.py)
 - [`backend/lubriflow/sso.py`](../backend/lubriflow/sso.py)
 - [`backend/lubriflow/storage.py`](../backend/lubriflow/storage.py)
+- [`backend/lubriflow/team.py`](../backend/lubriflow/team.py)
+- [`backend/lubriflow/team_access.py`](../backend/lubriflow/team_access.py)
+- [`backend/lubriflow/team_events.py`](../backend/lubriflow/team_events.py)
 - [`backend/lubriflow/uae_compliance.py`](../backend/lubriflow/uae_compliance.py)
 - [`backend/lubriflow/uae_compliance_api.py`](../backend/lubriflow/uae_compliance_api.py)
 - [`backend/lubriflow/uae_tax_api.py`](../backend/lubriflow/uae_tax_api.py)
@@ -124,6 +128,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/migrations/versions/0018_quote_inbox.py`](../backend/migrations/versions/0018_quote_inbox.py)
 - [`backend/migrations/versions/0019_review_events.py`](../backend/migrations/versions/0019_review_events.py)
 - [`backend/migrations/versions/0020_queue_assignment.py`](../backend/migrations/versions/0020_queue_assignment.py)
+- [`backend/migrations/versions/0021_team.py`](../backend/migrations/versions/0021_team.py)
 
 ## Web application
 
@@ -150,6 +155,8 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`frontend/app/procurement-dashboard.tsx`](../frontend/app/procurement-dashboard.tsx)
 - [`frontend/app/security.tsx`](../frontend/app/security.tsx)
 - [`frontend/app/styles.css`](../frontend/app/styles.css)
+- [`frontend/app/team-centre.tsx`](../frontend/app/team-centre.tsx)
+- [`frontend/app/team.css`](../frontend/app/team.css)
 - [`frontend/app/use-dialog-focus.ts`](../frontend/app/use-dialog-focus.ts)
 - [`frontend/app/use-order-history.ts`](../frontend/app/use-order-history.ts)
 - [`frontend/app/voucher.d.mts`](../frontend/app/voucher.d.mts)
@@ -224,6 +231,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`backend/tests/test_sensitive_settings.py`](../backend/tests/test_sensitive_settings.py)
 - [`backend/tests/test_sso.py`](../backend/tests/test_sso.py)
 - [`backend/tests/test_tax_profiles.py`](../backend/tests/test_tax_profiles.py)
+- [`backend/tests/test_team.py`](../backend/tests/test_team.py)
 - [`backend/tests/test_uae_compliance.py`](../backend/tests/test_uae_compliance.py)
 - [`backend/tests/test_uae_provisioning.py`](../backend/tests/test_uae_provisioning.py)
 - [`backend/tests/test_uae_vat.py`](../backend/tests/test_uae_vat.py)
@@ -235,6 +243,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`frontend/tests/navigation.test.mjs`](../frontend/tests/navigation.test.mjs)
 - [`frontend/tests/purchase.cjs`](../frontend/tests/purchase.cjs)
 - [`frontend/tests/roles.cjs`](../frontend/tests/roles.cjs)
+- [`frontend/tests/team.cjs`](../frontend/tests/team.cjs)
 - [`frontend/tests/voucher.test.mjs`](../frontend/tests/voucher.test.mjs)
 
 ## Maintenance and development tools

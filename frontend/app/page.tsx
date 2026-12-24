@@ -1,4 +1,5 @@
 "use client";
+import {TeamCentre,SupplierDesk} from "./team-centre";
 import CashReview from "./cash-review";
 import OperationsCentre from "./operations-centre";
 import { arabicLabel } from "./arabic";
@@ -163,7 +164,7 @@ const permissions: Record<string, string[]> = {
   ],
 };
 const can = (actor: Row | null, action: string) =>
-  actor?.role === "admin" || !!permissions[actor?.role || ""]?.includes(action);
+  actor?.custom ? actor.custom.includes(action) : actor?.role === "admin" || !!permissions[actor?.role || ""]?.includes(action);
 const currencyStep = (currency: string) =>
   ["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"].includes(currency.toUpperCase()) ? "0.001" :
   ["BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF"].includes(currency.toUpperCase()) ? "1" : "0.01";
@@ -210,6 +211,11 @@ export default function Workspace() {
       seedFinance({key:key.slice(8),data,stamp:Date.now()});navigate("books");
     }else open(key,data);
   }
+  const [team,setTeam]=useState<Row|null>(null);
+  const lastTeamRead=useRef("");
+  const [badge,setBadge]=useState(0);
+  const [syncHint,hint]=useState("");
+  const [signal,signalChange]=useState(0);
   const [navSearch,filterNav]=useState("");
   const navigate=(p:string)=>{setPage(p);setSearch("");filterNav("");window.scrollTo(0,0);};
   const [sso, setSso] = useState({ enabled: false, passwordEnabled: true });
@@ -246,8 +252,63 @@ export default function Workspace() {
   const [companies, setCompanies] = useState<Row[]>([]);
   const [selectedCompany, setSelectedCompany] = useState('');
   const [mfaRequired, setMfaRequired] = useState(false);
+  useEffect(()=>{
+    if(!actor||actor.role==="supplier"||mfaRequired||!selectedCompany)return;
+    const controller=new AbortController();
+    async function listen(){
+      while(!controller.signal.aborted){
+        try{
+          const r=await fetch("/api/team/events",{headers:companyHeaders(),signal:controller.signal});
+          if(!r.ok||!r.body)return;
+          const reader=r.body.getReader();
+          const decoder=new TextDecoder();
+          let pending="";
+          while(true){
+            const chunk=await reader.read();if(chunk.done)break;
+            pending+=decoder.decode(chunk.value,{stream:true});
+            const events=pending.split("\n\n");pending=events.pop()||"";
+            if(events.some(s=>s.includes("data: refresh")))window.dispatchEvent(new Event("lf-update"))
+          }
+        }catch{if(controller.signal.aborted)return}
+        await new Promise(resolve=>setTimeout(resolve,1500))
+      }
+    }
+    void listen();return ()=>controller.abort()
+  },[actor?.id,selectedCompany,mfaRequired])
   const [bankSelected, setBankSelected] = useState<string[]>([]);
   const [tablePages, setTablePages] = useState<Record<string, number>>({});
+  useEffect(()=>{
+    if(!actor||!state||actor.role==="supplier"||mfaRequired||loading)return;
+    let stopped=false,checking=false;
+    const check=async()=>{
+      if(stopped||checking||document.hidden)return;
+      checking=true;
+      try{
+        const clock=await api("/team/clock");
+        if(stopped)return;
+        if(clock.role!==actor.role){window.location.reload();return}
+        const key=actor.id+":"+selectedCompany+":"+clock.day+":"+clock.version;
+        if(lastTeamRead.current!==key){
+          const summary=await api("/team");
+          if(stopped)return;
+          setBadge(summary.muted?0:summary.tasks.filter((x:Row)=>x.unread&&!x.snoozed).length);
+          lastTeamRead.current=key;
+        }
+        if(clock.revision>revision||JSON.stringify(clock.custom)!==JSON.stringify(actor.custom??null)){
+          if(busy||modal||detail||team||document.querySelector(".lf-veil,form:focus-within")||page!=="overview"){
+            hint("Workspace updated. Finish editing and refresh.");return
+          }
+          const next=await api("/workspace");
+          if(stopped||next.revision<revision)return;
+          setState(next.state);setRevision(next.revision);setActor(next.actor);
+        }
+        hint("");
+      }catch(e){if(!stopped)hint("Sync interrupted. Refresh your session.")}
+      finally{checking=false}
+    }
+    void check();const id=setInterval(check,6000);window.addEventListener("lf-update",check);
+    return ()=>{stopped=true;clearInterval(id);window.removeEventListener("lf-update",check)}
+  },[actor,selectedCompany,revision,loading,mfaRequired,busy,modal,detail,team,page,signal,!!state]);
   const voucherDialogRef = useDialogFocus(Boolean(modal));
   const detailDialogRef = useDialogFocus(Boolean(detail));
   useEffect(() => {setTablePages({}); setBankMatches(null); setBankSelected([]);}, [page, search]);
@@ -378,6 +439,7 @@ export default function Workspace() {
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if(team){if(e.key==="Escape")setTeam(null);return}
       if ((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"&&actor&&!modal&&!detail){
         e.preventDefault();assist({});return;
       }
@@ -408,7 +470,7 @@ export default function Workspace() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [actor, modal, detail, state]);
+  }, [actor, modal, detail, state, team]);
   const pendingCommand = useRef<{
     signature: string;
     requestId: string;
@@ -1195,6 +1257,7 @@ export default function Workspace() {
             Sign out
           </button>
         </header>
+        {portal&&<SupplierDesk api={api} portal={portal} refresh={refresh}/>}
         <p>{portal?.supplier} · Your orders and invoice submissions</p>
         <AccountSecurity />
         {message && (
@@ -1366,6 +1429,7 @@ export default function Workspace() {
             sessionStorage.setItem('lubriflow-company', e.target.value);
             window.location.reload();
           }}>{companies.map(company => <option key={company.id} value={company.id}>{company.name} · {company.role}</option>)}</select></label>}
+          <button onClick={()=>setTeam({})}><Users size={16}/>{language==="ar"?"مركز الفريق":"Team centre"} {badge||""}</button>
           <input className="lf-filter" placeholder={language==="ar"?"كل الوحدات":"Search all modules…"} aria-label="Find a module" value={navSearch} onChange={e=>filterNav(e.target.value)}/>
           {[[ "My daily work","عملي اليومي",...(roleQueues[actor.role]?.slice(2)||[])],...sections.map(([en,ar,...keys])=>[en,ar,...keys.filter(k=>!roleQueues[actor.role]?.slice(2).includes(k))])].map(([en,ar,...keys])=>{
             const links=keys.filter(k=>pages[k]&&visiblePage(k,actor.role,state.settings.modules)&&
@@ -1424,6 +1488,7 @@ export default function Workspace() {
           </div>
         </header>
         <main className="content">
+          {syncHint&&<button role="status" className="notice" onClick={()=>refresh()}>{syncHint}</button>}
           {page!=="overview"&&<div className="page-heading">
             <div>
               <span className="eyebrow">{localDate()} · {language === "ar" ? "مساحة عمل الشركة" : "COMPANY WORKSPACE"}</span>
@@ -2286,6 +2351,7 @@ export default function Workspace() {
           </span>
         </footer>
       </div>
+      {team&&<TeamCentre revision={revision} refresh={refresh} api={api} actor={actor} state={state} initial={team} close={()=>setTeam(null)} open={r=>{setTeam(null);setDetail(r)}} run={task=>{setTeam(null);assist({task})}} updated={()=>signalChange(n=>n+1)}/>}
       {modal && (
         <div className="overlay">
           <section
@@ -2543,6 +2609,7 @@ export default function Workspace() {
                 detail._collection,
               ) && (
                 <>
+                  {can(actor,"comment")&&<button onClick={()=>{setTeam(detail);setDetail(null)}}>Assign follow-up</button>}
                   <h3>Comments</h3>
                   {state.comments
                     .filter((c: Row) => c.target === detail.id)

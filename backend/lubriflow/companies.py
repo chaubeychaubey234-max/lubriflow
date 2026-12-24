@@ -98,6 +98,10 @@ def revoke_member(user_id: str, user=Depends(staff), db=Depends(database)):
         raise HTTPException(400, 'Active explicit company membership not found.')
     if membership.role == 'admin' and active_admin_count(db, user.tenant_id) <= 1:
         raise HTTPException(400, 'Keep at least one active company administrator.')
+    from .repository import tenant_lock
+    from .team import offboard
+    tenant_lock(db,user.tenant_id)
+    offboard(db,user,user_id)
     membership.active = False
     db.commit()
     return dict(ok=True)

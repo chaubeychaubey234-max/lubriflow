@@ -11,3 +11,7 @@ Before staging, capture and restore a backup in isolation, reconcile totals, sto
 Adds a nullable assignee_id foreign key from review_events to users. The event author remains separate from the assigned reviewer. Existing events keep their original author and have no assigned reviewer. Read acknowledgements now include a fingerprint of selected source fields. Notices previously acknowledged under a bare document ID may reappear once. Identical recurring conditions can still share an acknowledgement.
 
 The upgrade test populates a tenant at 0018, adds a disabled reviewer and acknowledgement at 0019 and verifies both the tenant and the unassigned historical event at head. Run the migration before starting the new API or worker. Downgrading removes assignment information. Preserve history and test recovery before any real rollout.
+
+## Migration 0021
+
+Adds company-scoped team entries and a worker heartbeat table. No existing company is opted into a custom role or manager gate. Update the API and workers together after migration. Earlier versions cannot enforce these restrictions. A downgrade removes profiles, permission rules, assignments, conversations, published summaries and event history. Preserve and test a full backup before changes to a populated environment.

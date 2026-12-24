@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 const config: NextConfig = {
+  distDir:process.env.TEAM_REVIEW==="1"?".team-build":".next",
   poweredByHeader: false,
   output: "standalone",
   async rewrites() {

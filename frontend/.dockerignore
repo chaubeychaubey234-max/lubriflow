@@ -7,3 +7,4 @@ node_modules
 **/*.key
 **/*.p12
 **/*.log
+.team-build
