@@ -112,3 +112,21 @@ def actor(user):
 def role(user, *roles):
     if user.role not in roles:
         raise HTTPException(403, "Your role cannot perform this action.")
+
+def verify_current_rights(db, user):
+    """Recheck access after waiting for a workspace lock, before loading records."""
+    from .company_access import company_role
+    from .models import TeamEntry
+    from .visibility import restrictions
+    from .workflow_steps import effect_digest
+
+    db.expire_all()
+    current = db.get(User, user.id)
+    if not current or not current.active or current.role=="supplier":
+        raise HTTPException(401, "Sign in required.")
+    company_role(db,current,current.tenant_id)
+    selected=company_role(db,current,user.tenant_id)
+    access=restrictions(db,user.tenant_id,user.id,selected)
+    profile=db.get(TeamEntry,(user.tenant_id,"person",user.id))
+    if effect_digest([selected,access,profile.data if profile else None])!=user.rights:
+        raise HTTPException(403,"Access changed. Refresh your workspace.")

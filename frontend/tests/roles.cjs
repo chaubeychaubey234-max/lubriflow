@@ -15,7 +15,7 @@ const { chromium } = require("playwright-core"),
       roles.add(role);
       const started = Date.now();
       await p.goto(
-        ["http://127.0.0.1:3321","http://127.0.0.1:3324"].includes(process.env.APP_ORIGIN)
+        ["http://127.0.0.1:3327","http://127.0.0.1:3321","http://127.0.0.1:3324"].includes(process.env.APP_ORIGIN)
           ? process.env.APP_ORIGIN
           : "http://127.0.0.1:3317",
       );

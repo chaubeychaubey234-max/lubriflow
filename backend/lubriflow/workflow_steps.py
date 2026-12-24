@@ -63,6 +63,12 @@ def apply_step(state, action, data, identity):
                 "subject",
                 "body",
                 "channel",
+                "customer",
+                "output",
+                "qty",
+                "item",
+                "remaining",
+                "cancellationReason",
             )
             if key in row
         }

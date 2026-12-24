@@ -10,7 +10,30 @@ from .models import TeamEntry, uid
 from .workflow_steps import effect_digest
 
 # Full matches only. Never discard a qualifier or broaden an unknown reference.
+DIRECT = {
+    "convert sales quote": ("convertSalesQuote", "SQ"),
+    "convert sales quotation": ("convertSalesQuote", "SQ"),
+    "حوّل عرض البيع": ("convertSalesQuote", "SQ"),
+    "release production order": ("releaseProduction", "PROD"),
+    "release production": ("releaseProduction", "PROD"),
+    "أطلق أمر الإنتاج": ("releaseProduction", "PROD"),
+}
+WITH_REASON = {
+    "release reservation": ("releaseReservation", "RES"),
+    "close rfq": ("closeRFQ", "RFQ"),
+    "cancel payment proposal": ("cancelPaymentProposal", "PP"),
+    "حرر الحجز": ("releaseReservation", "RES"),
+    "أغلق طلب التسعير": ("closeRFQ", "RFQ"),
+    "ألغ مقترح الدفع": ("cancelPaymentProposal", "PP"),
+}
 COMMANDS = {
+    "rfqSend": ("queueSupplierMessage", r"queue (?:eligible )?rfq invitations|جهز دعوات التسعير"),
+    "poSend": ("queueSupplierMessage", r"queue (?:eligible )?purchase order messages|جهز رسائل أوامر الشراء"),
+    "followups": (
+        "queueSupplierMessage",
+        r"queue (?:eligible )?supplier (?:reminders|follow-ups)|جهز تذكيرات الموردين",
+    ),
+    "sendNew": ("queueSupplierMessage", r"queue (?:those|their) invitations|جهز دعواتها"),
     "purchase": (
         "convert",
         r"(?:draft|create|prepare) (?:pos|purchase orders)(?: (?:from|for) approved (?:requests|requisitions))?|أنشئ أوامر شراء",
@@ -67,14 +90,33 @@ class Recipe(BaseModel):
 
 
 def parse(raw):
-    text = " ".join(unicodedata.normalize("NFKC", raw).lower().strip(" .؟!").split()).translate(
+    text = " ".join(unicodedata.normalize("NFKC", raw).strip(" .؟!").split()).translate(
         str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
     )
-    text = re.sub(r"^(?:please |can you |could you |من فضلك )", "", text)
-    parts = re.split(r"\s*(?:;|؛|,? then | and then | ثم |، ثم )\s*", text)
+    text = re.sub(r"^(?:please |can you |could you |من فضلك )", "", text, flags=re.I)
+    parts = re.split(r"\s*(?:;|؛|,? then | and then | ثم |، ثم )\s*", text, flags=re.I)
     require(1 <= len(parts) <= 8, "Use one to eight instructions.")
     steps = []
-    for phrase in parts:
+    for original in parts:
+        phrase = original.lower()
+        direct = re.fullmatch(
+            r'(.+?) ([a-z]+)-(\d{6,12})(?: (?:because|reason|بسبب) "([^"]{2,180})")?', phrase
+        )
+        if direct and direct[1] in DIRECT.keys() | WITH_REASON.keys():
+            name, kind, num, reason = direct.groups()
+            if reason:
+                reason = original.split('"')[1]
+            act, prefix = (DIRECT | WITH_REASON)[name]
+            require(
+                kind.upper() == prefix
+                and bool(reason and reason.strip()) == (name in WITH_REASON)
+                and (reason is None or reason.strip()),
+                'Check the document ID. For cancellation, closure or reservation release, add because "your reason".',
+            )
+            ref = prefix + "-" + num
+            require(not any(x[1:3] == (act, ref) for x in steps), "Duplicate target.")
+            steps.append(("direct", act, ref, reason or ""))
+            continue
         supplier = ""
         named = re.fullmatch(r'(.+?) (?:for supplier|للمورد) "([^"]{1,180})"', phrase)
         if named:
@@ -84,6 +126,10 @@ def parse(raw):
             require(
                 key != "chain" or (steps and steps[-1][1] == "convert"),
                 "Submit them must immediately follow a draft order step.",
+            )
+            require(
+                key != "sendNew" or (steps and steps[-1][0] == "rfqDraft"),
+                "Queue those invitations must follow Draft RFQs.",
             )
             entry = (key, COMMANDS[key][0], "")
         else:
@@ -95,7 +141,8 @@ def parse(raw):
             action, prefix = SINGLE[m[1]]
             entry = (next(k for k, v in COMMANDS.items() if v[0] == action), action, prefix + "-" + m[3])
         require(
-            not supplier or entry[0] in {"purchase", "rfqDraft", "submit", "match"},
+            not supplier
+            or entry[0] in {"purchase", "rfqDraft", "submit", "match", "rfqSend", "poSend", "followups"},
             "Supplier scope is unavailable for this task.",
         )
         full = (*entry, supplier)
@@ -104,10 +151,24 @@ def parse(raw):
     keys = {k for k, _, _, _ in steps}
     require(not {"forecast", "replenish"} <= keys, "Choose a single stock planning method.")
     require(not {"chain", "submit"} <= keys, "Choose only newly drafted orders or all drafts.")
+    require(not {"sendNew", "rfqSend"} <= keys, "Choose new invitations or all invitations.")
     return steps
 
 
+def routine_actor(user):
+    from .auth import actor
+
+    return dict(actor(user), manualOnly=user.access.get("manualOnly", []))
+
+
 def ensure(identity, action):
+    required = {action}
+    if action == "convert":
+        required.add("order")
+    if action == "convertSalesQuote":
+        required.add("salesOrder")
+    if required.intersection(identity.get("manualOnly", [])):
+        raise HTTPException(403, "Your role requires manual entry for this operation.")
     if not allowed(identity, action):
         raise HTTPException(403, "Your current role does not permit " + action + ".")
 
@@ -117,11 +178,29 @@ def plan(state, identity, body, rights):
 
     require(not state["settings"].get("automationPaused"), "Automation paused.")
     steps, report, generated = [], [], []
+    paused = set(state["settings"].get("pausedWorkflows", []))
+    require("routines" not in paused, "Routines are paused.")
     parsed = parse(body.instruction)
     for _, action, _, _ in parsed:
         ensure(identity, action)
+        if action == "queueSupplierMessage":
+            require("delivery" not in paused, "Delivery is paused.")
+        if action in {"paymentProposal", "cancelPaymentProposal", "reconcileBank", "match"}:
+            require("finance" not in paused, "Finance automation is paused.")
     for index, (key, action, ref, supplier) in enumerate(parsed, 1):
-        if key == "chain":
+        if key == "direct":
+            data = {"id": ref}
+            if supplier:
+                data["reason"] = supplier
+            supplier = ""
+            options = [(action, data)]
+        elif key == "sendNew":
+            from .messaging import policy
+
+            options = [
+                (action, dict(source=i, purpose="rfq", channel=policy(state)["channel"])) for i in generated
+            ]
+        elif key == "chain":
             options = [("submit", dict(id=i)) for i in generated]
         else:
             options = proposals(state, key, identity)
@@ -139,7 +218,12 @@ def plan(state, identity, body, rights):
             ]
             require(len(selected) == 1, "Use one exact supplier name or ID.")
             sid = selected[0]
-            if key == "purchase":
+            if key in {"rfqSend", "poSend", "followups"}:
+                matches = {
+                    r["id"] for group in ("orders", "rfqs") for r in state[group] if r["supplier"] == sid
+                }
+                options = [pair for pair in options if pair[1]["source"] in matches]
+            elif key == "purchase":
                 owners = {i["id"]: i.get("supplier") for i in state["items"]}
                 matches = {
                     r["id"]
@@ -165,7 +249,9 @@ def plan(state, identity, body, rights):
         for op, data in options:
             ensure(identity, op)
             effects = perform_step(state, op, data, identity)
-            if op == "convert":
+            if op == "queueSupplierMessage":
+                require(all(e.get("status") == "Queued" for e in effects), "Message no longer eligible.")
+            if op in ("convert", "createRFQ"):
                 generated.extend(x["id"] for x in effects)
             steps.append(
                 dict(
@@ -197,7 +283,6 @@ def recipes(db, user):
 
 
 def save_recipe(db, user, body):
-    from .auth import actor
 
     if body.remove or body.schedule:
         row = db.get(TeamEntry, (user.tenant_id, "recipe", body.remove or body.schedule))
@@ -207,7 +292,7 @@ def save_recipe(db, user, body):
         else:
             for _, op, _, _ in parse(row.data["instruction"]):
                 if body.daily:
-                    ensure(actor(user), op)
+                    ensure(routine_actor(user), op)
             row.data = dict(
                 row.data,
                 daily=body.daily,
@@ -217,7 +302,7 @@ def save_recipe(db, user, body):
             )
     else:
         for _, op, _, _ in parse(body.instruction):
-            ensure(actor(user), op)
+            ensure(routine_actor(user), op)
         existing = recipes(db, user)
         require(
             body.name
@@ -293,7 +378,9 @@ def daily_review(db):
             and "routines" not in tenant.settings.get("pausedWorkflows", []),
             "Paused.",
         )
-        identity = dict(id=user.id, name=user.name, role=role, custom=custom)
+        identity = dict(
+            id=user.id, name=user.name, role=role, custom=custom, manualOnly=access.get("manualOnly", [])
+        )
         steps, _ = plan(
             load(db, tenant),
             identity,

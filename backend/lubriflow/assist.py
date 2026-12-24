@@ -635,14 +635,18 @@ def list_recipes(user=Depends(staff),db=Depends(database)):
 @router.post("/recipes")
 def save_recipe(body:routines.Recipe,user=Depends(staff),db=Depends(database)):
     tenant_lock(db,user.tenant_id)
+    from .auth import verify_current_rights
+    verify_current_rights(db,user)
     return routines.save_recipe(db,user,body)
 
 
 @router.post("/workflow")
 def workflow(body:routines.Instruction,user=Depends(staff),db=Depends(database)):
     tenant=tenant_lock(db,user.tenant_id)
+    from .auth import verify_current_rights
+    verify_current_rights(db,user)
     require(body.revision==tenant.revision,"Workspace changed. Refresh before planning.")
-    steps,report=routines.plan(load(db,tenant),actor(user),body,user.rights)
+    steps,report=routines.plan(load(db,tenant),routines.routine_actor(user),body,user.rights)
     result=store_preview(db,tenant,user,steps) if steps else dict(steps=[],id=None)
     return dict(result,report=report,instruction=body.instruction)
 
@@ -650,6 +654,8 @@ def workflow(body:routines.Instruction,user=Depends(staff),db=Depends(database))
 @router.post("/plans/{plan_id}/confirm")
 def confirm(plan_id: str, user=Depends(staff), db=Depends(database)):
     tenant = tenant_lock(db, user.tenant_id)
+    from .auth import verify_current_rights
+    verify_current_rights(db,user)
     plan = db.get(AssistPlan, plan_id)
     if not plan or plan.tenant_id != tenant.id or plan.user_id != user.id:
         raise HTTPException(404, "Plan unavailable.")
@@ -667,7 +673,7 @@ def confirm(plan_id: str, user=Depends(staff), db=Depends(database)):
     state = load(db, tenant)
     if workflow:
         require(workflow["day"]==today(),"Business date changed. Prepare a new workflow.")
-        verified,_=routines.plan(deepcopy(state),actor(user),routines.Instruction(instruction=workflow["instruction"],revision=plan.revision),user.rights)
+        verified,_=routines.plan(deepcopy(state),routines.routine_actor(user),routines.Instruction(instruction=workflow["instruction"],revision=plan.revision),user.rights)
         require(verified==plan.steps,"Eligible actions changed. Prepare a new workflow.")
     for step in plan.steps:
         effects = perform_step(state, step["action"], step["data"], actor(user))

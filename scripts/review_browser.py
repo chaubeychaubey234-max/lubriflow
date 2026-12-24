@@ -1,5 +1,6 @@
 """Run the local production build against a temporary company and synthetic roles."""
 
+import os
 import subprocess
 import sys
 import urllib.request
@@ -9,7 +10,9 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 web = root / (
-    "frontend/.ops-build/standalone"
+    "frontend/.scope-build/standalone"
+    if os.getenv("SCOPE_REVIEW") == "1"
+    else "frontend/.ops-build/standalone"
     if "--ops" in sys.argv
     else "frontend/.team-build/standalone"
     if "--team" in sys.argv
@@ -22,6 +25,8 @@ def browser(directory, env):
     web_port, api_port = ("3321", "58323") if alternate else ("3317", "58321")
     if "--team" in sys.argv:
         web_port, api_port = "3324", "58326"
+    if os.getenv("SCOPE_REVIEW") == "1":
+        web_port, api_port = "3327", "58329"
     origin = "http://127.0.0.1:" + web_port
     env.update(
         APP_ORIGIN=origin,

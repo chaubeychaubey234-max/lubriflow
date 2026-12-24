@@ -5,7 +5,9 @@ const { chromium } = require("playwright-core"),
   const browser = await chromium.launch({ channel: "chrome" });
   try {
     const base = process.env.APP_ORIGIN;
-    assert.equal(base, "http://127.0.0.1:3317");
+    assert.ok(
+      ["http://127.0.0.1:3317", "http://127.0.0.1:3327"].includes(base),
+    );
     const lines = fs.readFileSync(process.argv[2], "utf8").split("\n");
     async function login(role) {
       const [, email, password] = lines
@@ -55,6 +57,13 @@ const { chromium } = require("playwright-core"),
     await d.locator("[name=scope]").selectOption("own");
     await d.locator("[name=modules][value=requisitions]").check();
     await d.locator("[name=fields][value=lines]").check();
+    await d.locator("[name=fields][value=amounts]").check();
+    await d.getByText("Hide fields for individual record types").click();
+    await d
+      .locator("summary")
+      .filter({ hasText: /^requisitions$/ })
+      .click();
+    await d.locator('[name="hide.requisitions"][value=amounts]').check();
     await d.locator("[name=actions][value=requisition]").check();
     await d.getByText("Save role", { exact: true }).click();
     await d
@@ -63,11 +72,9 @@ const { chromium } = require("playwright-core"),
       .first()
       .waitFor({ state: "attached" });
     await d.getByRole("button", { name: "Directory", exact: true }).click();
-    const entry = d
-      .locator("details")
-      .filter({
-        has: p.locator("summary").filter({ hasText: "Demo requester" }),
-      });
+    const entry = d.locator("details").filter({
+      has: p.locator("summary").filter({ hasText: "Demo requester" }),
+    });
     await entry.locator("summary").click();
     await entry
       .locator("[name=policy]")
@@ -86,6 +93,15 @@ const { chromium } = require("playwright-core"),
     await staff.reload();
     await staff.locator("summary").filter({ hasText: /PR-/ }).waitFor();
     assert.equal(await staff.locator("summary").count(), 1);
+    const record = await staff.evaluate(
+      async () =>
+        (await (await fetch("/api/workspace")).json()).state.records
+          .requisitions[0],
+    );
+    assert.ok(record.lines.length && !("price" in record.lines[0]));
+    await staff.getByRole("searchbox").fill("Count pending requisitions");
+    await staff.getByText("Visible records · requisitions · 1").waitFor();
+    console.log("PASS record override and visible status count");
     console.log(
       "PASS private desk restricts records and preserves submitted request",
     );

@@ -66,3 +66,14 @@ Reproduce with the database command in TEAM_OPERATIONS.md, then build with API_I
 ## Scoped purchasing and confirmed routines
 
 The disposable PostgreSQL upgrade preserved the previous company. The backend suite passed 753 tests including supplier selection, daily simulation without workspace writes, denied actions, stale previews and field filtering. Six frontend unit checks passed. The isolated production build passed 23 Chrome scenarios including a saved two-request conversion and submission, and a restricted requisition surviving refresh. Ruff and TypeScript passed. These counts include earlier functionality. This run covers synthetic fixtures on one browser and does not establish production scale or independent accounting acceptance.
+
+## Cross-module access review
+
+The disposable PostgreSQL suite passed 761 tests including upgrade checks, invitation consent, confirmed quote conversion and production release, manual-only submission and channel pauses. The projection test uses synthetic sentinel records in all 62 collections. It checks both branch and warehouse exclusion, amount suppression and filtering of nested data. It does not exercise each real record lifecycle. Six Node tests, TypeScript, Ruff and the Next.js build passed. The 24 Chrome checks include a field override with the price absent from the API response, a visible status count and two concurrent staff sessions.
+
+To use the separate local browser build, run the following from the repository root with PostgreSQL, Chrome and project dependencies available.
+
+```sh
+SCOPE_REVIEW=1 API_INTERNAL_URL=http://127.0.0.1:58329 npm --prefix frontend run build
+SCOPE_REVIEW=1 .venv/bin/python scripts/check_database.py --browser --ops
+```

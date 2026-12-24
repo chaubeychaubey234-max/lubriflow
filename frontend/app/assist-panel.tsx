@@ -6,6 +6,7 @@ import { useOrderHistory } from "./use-order-history";
 import { useState, useEffect, useMemo } from "react";
 import { useDialogFocus } from "./use-dialog-focus";
 import type { Row } from "./forms";
+import RecordAnswer from "./record-answer";
 
 import {
   Sparkles,
@@ -32,6 +33,7 @@ import { pages, localDate } from "./forms";
 import { ready, suggestActions } from "./local-planner";
 import { arabicLabel } from "./arabic";
 type Props = {
+  manualOnly?: string[];
   workflowAllowed: boolean;
   revision: number;
   download: (name: string, rows: Row[]) => void;
@@ -52,6 +54,7 @@ type Props = {
 };
 
 export default function AssistPanel({
+  manualOnly = [],
   workflowAllowed,
   api,
   refresh,
@@ -71,6 +74,8 @@ export default function AssistPanel({
   detail,
 }: Props) {
   const [open, show] = useState(false);
+  const canRun = (a: string) => can(a) && !manualOnly.includes(a);
+  const [append, appendMode] = useState(false);
   const canDelegate = can("convert") && can("submit");
   const [providerReady, setProviderReady] = useState(false);
   const [candidate, setCandidate] = useState("");
@@ -398,7 +403,7 @@ export default function AssistPanel({
     if (!request) return;
     if (
       workflowAllowed &&
-      /(?:;|؛| then | ثم |^match bill-|^submit po-|^draft (?:po|rfq) for pr-)/i.test(
+      /(?:;|؛| then | ثم |^queue |^convert sales |^release (?:production|reservation)|^close rfq |^cancel payment proposal |^حوّل |^أطلق |^حرر |^أغلق |^ألغ |^جهز (?:تذكيرات|دعوات|رسائل)|^match bill-|^submit po-|^draft (?:po|rfq) for pr-)/i.test(
         request,
       )
     ) {
@@ -1370,6 +1375,7 @@ export default function AssistPanel({
                       }}
                     />
                   </div>
+                  <RecordAnswer records={state} query={query} ar={ar} />
                   {workflowAllowed && (
                     <details className="lf-review">
                       <summary>
@@ -1384,9 +1390,28 @@ export default function AssistPanel({
                           "اجمع حتى ثماني خطوات باستخدام ثم. راجع حتى ٢٥ تغييرًا بتأكيد واحد.",
                         )}
                       </p>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={append}
+                          onChange={(e) => appendMode(e.target.checked)}
+                        />
+                        {text(
+                          "Append selected tasks to one workflow",
+                          "أضف المهام المحددة إلى سير عمل واحد",
+                        )}
+                      </label>
+                      {manualOnly.length > 0 && (
+                        <p>
+                          {text("Manual only", "يدوي فقط")} ·{" "}
+                          {manualOnly.join(", ")}
+                        </p>
+                      )}
                       <div className="lf-routines">
                         {[
-                          ...(can("convert") && can("order") && can("submit")
+                          ...(canRun("convert") &&
+                          canRun("order") &&
+                          canRun("submit")
                             ? [
                                 text(
                                   "Draft purchase orders then submit them for approval",
@@ -1394,7 +1419,7 @@ export default function AssistPanel({
                                 ),
                               ]
                             : []),
-                          ...(can("match") && can("reconcileBank")
+                          ...(canRun("match") && canRun("reconcileBank")
                             ? [
                                 text(
                                   "Match supplier invoices then reconcile exact bank matches",
@@ -1402,7 +1427,7 @@ export default function AssistPanel({
                                 ),
                               ]
                             : []),
-                          ...(can("requisition")
+                          ...(canRun("requisition")
                             ? [
                                 text(
                                   "Handle stock shortages",
@@ -1410,17 +1435,118 @@ export default function AssistPanel({
                                 ),
                               ]
                             : []),
-                          ...(can("paymentProposal")
+                          ...(canRun("queueSupplierMessage")
+                            ? [
+                                text(
+                                  "Queue supplier reminders",
+                                  "جهز تذكيرات الموردين",
+                                ),
+                                text(
+                                  "Queue purchase order messages",
+                                  "جهز رسائل أوامر الشراء",
+                                ),
+                                ...(canRun("createRFQ")
+                                  ? [
+                                      text(
+                                        "Draft RFQs then queue those invitations",
+                                        "جهز طلبات عروض الأسعار ثم جهز دعواتها",
+                                      ),
+                                    ]
+                                  : []),
+                              ]
+                            : []),
+                          ...(canRun("convertSalesQuote") &&
+                          canRun("salesOrder")
+                            ? state.salesQuotes
+                                .filter((x: Row) => x.status === "Open")
+                                .slice(0, 4)
+                                .map(
+                                  (x: Row) =>
+                                    text(
+                                      "Convert sales quote ",
+                                      "حوّل عرض البيع ",
+                                    ) + x.id,
+                                )
+                            : []),
+                          ...(canRun("releaseProduction")
+                            ? state.productionOrders
+                                .filter((x: Row) => x.status === "Draft")
+                                .slice(0, 4)
+                                .map(
+                                  (x: Row) =>
+                                    text(
+                                      "Release production order ",
+                                      "أطلق أمر الإنتاج ",
+                                    ) + x.id,
+                                )
+                            : []),
+                          ...(canRun("closeRFQ")
+                            ? state.rfqs
+                                .filter((r: Row) => r.status === "Open")
+                                .slice(0, 3)
+                                .map(
+                                  (r: Row) =>
+                                    text("Close RFQ ", "أغلق طلب التسعير ") +
+                                    r.id +
+                                    text(' because ""', ' بسبب ""'),
+                                )
+                            : []),
+                          ...(canRun("releaseReservation")
+                            ? state.reservations
+                                .filter((r: Row) => r.status === "Active")
+                                .slice(0, 3)
+                                .map(
+                                  (r: Row) =>
+                                    text("Release reservation ", "حرر الحجز ") +
+                                    r.id +
+                                    text(' because ""', ' بسبب ""'),
+                                )
+                            : []),
+                          ...(canRun("cancelPaymentProposal")
+                            ? state.paymentProposals
+                                .filter((r: Row) =>
+                                  ["Pending review", "Approved"].includes(
+                                    r.status,
+                                  ),
+                                )
+                                .slice(0, 3)
+                                .map(
+                                  (r: Row) =>
+                                    text(
+                                      "Cancel payment proposal ",
+                                      "ألغ مقترح الدفع ",
+                                    ) +
+                                    r.id +
+                                    text(' because ""', ' بسبب ""'),
+                                )
+                            : []),
+                          ...(canRun("paymentProposal")
                             ? [text("Draft due payments", "جهز مقترحات الدفع")]
                             : []),
-                          ...(can("createRFQ")
+                          ...(canRun("createRFQ")
                             ? [text("Draft RFQs", "جهز طلبات عروض الأسعار")]
                             : []),
                         ].map((example) => (
                           <button
                             key={example}
                             disabled={busy}
-                            onClick={() => setQuery(example)}
+                            onClick={() => {
+                              let next = example;
+                              if (next.endsWith('""')) {
+                                const reason = prompt(
+                                  text("Enter a reason", "أدخل السبب"),
+                                )?.trim();
+                                if (!reason || /[";؛]/.test(reason)) return;
+                                next = next.slice(0, -1) + reason + '"';
+                              }
+                              setQuery(
+                                append && query.trim()
+                                  ? query.trim() +
+                                      (ar ? " ثم " : " then ") +
+                                      next
+                                  : next,
+                              );
+                            }}
                           >
                             {example}
                           </button>
@@ -2122,6 +2248,14 @@ export default function AssistPanel({
                             }{" "}
                             {r.total ?? r.amount} {r.currency}
                           </p>
+                          {step.data.reason && <p>{step.data.reason}</p>}
+                          {r.customer && <p>{r.customer}</p>}
+                          {(r.item || r.output) && (
+                            <p>
+                              {r.item || r.output} · {r.remaining ?? r.qty}{" "}
+                              {r.warehouse}
+                            </p>
+                          )}
                           {r.due && (
                             <p>
                               {text("Due", "الاستحقاق")} · {r.due}

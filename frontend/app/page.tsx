@@ -1459,7 +1459,7 @@ export default function Workspace() {
             {language === "ar" ? "مساحة العمل" : "Workspace"} <ChevronRight size={13} /> {pageTitle(page, current.title)}
           </div>
           <div className="top-actions">
-            <AssistPanel workflowAllowed={!!actor.automate} revision={revision} download={downloadCSV} scope={actor.id+":"+selectedCompany} launch={launch} can={a=>can(actor,a)} page={page} title={pageTitle} navigate={navigate} detail={setDetail} create={prepareForm} key={actor.id + ":" + selectedCompany} api={api} refresh={refresh} role={actor.role} state={state} ar={language === "ar"} reviewInvoice={fields => open("invoice", {
+            <AssistPanel manualOnly={actor.manualOnly||[]} workflowAllowed={!!actor.automate} revision={revision} download={downloadCSV} scope={actor.id+":"+selectedCompany} launch={launch} can={a=>can(actor,a)} page={page} title={pageTitle} navigate={navigate} detail={setDetail} create={prepareForm} key={actor.id + ":" + selectedCompany} api={api} refresh={refresh} role={actor.role} state={state} ar={language === "ar"} reviewInvoice={fields => open("invoice", {
               number: fields.InvoiceId?.value ?? "", amount: fields.InvoiceTotal?.value ?? "",
               supplierDate: fields.InvoiceDate?.value ?? "", due: fields.DueDate?.value ?? "",
             })} />

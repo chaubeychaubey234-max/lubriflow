@@ -1,12 +1,26 @@
-"""Explicit projections for restricted purchasing roles. Never send the ERP snapshot."""
+"""Explicit projections for restricted staff roles. Never send the ERP snapshot."""
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from .models import TeamEntry
-from .domain import require
+from .domain import COLLECTIONS, require
 
-MODULES = {"requisitions", "orders", "receipts", "invoices"}
-FIELDS = {"amounts", "notes", "supplier", "lines", "author"}
+# Collections are never returned wholesale. Adding a new table requires an explicit review.
+MODULES = set(
+    """accountingDocuments bankFxMovements voucherTypes projects financeBudgets partyFunds fundAllocations fundRefunds financeSchedules fxRevaluations paymentProposals settingsChangeRequests automationExceptions stockPositions stockCounts reservations landedCosts salesQuotes salesReturns customerCredits boms productionOrders suppliers items requisitions quotes orders receipts returns invoices credits payments stockMoves journal comments warehouses costCentres ledgers prices drafts attachments rfqs communications accounts portalSubmissions branches bins taxProfiles customers contracts approvalPolicies automationRules salesOrders deliveries salesInvoices customerPayments bankStatements assets depreciationRuns exchangeRates taxReturns audit""".split()
+) & set(COLLECTIONS)
+GROUPS = {
+    "amounts": "currency amount tax freight total price discount balance debit credit cost value rate unitCost materialCost paid",
+    "notes": "note decisionNote",
+    "supplier": "supplier",
+    "author": "createdBy actor",
+    "identity": "name code number unit sku",
+    "references": "source order customer receipt invoice account project costCentre quote requisition",
+    "location": "warehouse branch bin",
+    "stock": "item qty remaining stock counted expected lot serial expiry output outputQty",
+    "dates": "validFrom validUntil scheduledFor",
+}
+FIELDS = set(GROUPS) | {"lines", "entries"}
 WRITES = {"requisition", "approvePR", "rejectPR"}
 
 
@@ -24,11 +38,24 @@ def restrictions(db, c, user_id, role):
 
 
 def validate(b):
-    require(b.scope in ("standard", "own", "department"), "Choose the visibility of records.")
+    require(
+        b.scope in ("standard", "own", "department", "company", "warehouse", "branch"),
+        "Choose the visibility of records.",
+    )
     require(set(b.modules) <= MODULES and set(b.fields) <= FIELDS, "Unknown record or field.")
     require(
         not set(b.actions) & {"convert", "award"} or "order" in b.actions,
         "Order conversion and award also require order creation.",
+    )
+    require(
+        set(b.hidden) <= set(b.modules) and all(set(v) <= set(b.fields) for v in b.hidden.values()),
+        "Unknown field override.",
+    )
+    require(not b.actions or b.scope not in ("warehouse", "branch"), "Location views are read-only.")
+    require(b.scope not in ("warehouse", "branch") or b.location.strip(), "Choose a location ID.")
+    require(
+        "convertSalesQuote" not in b.actions or "salesOrder" in b.actions,
+        "Quote conversion also requires sales order creation.",
     )
     if b.scope != "standard":
         require(
@@ -37,11 +64,19 @@ def validate(b):
         )
         require(not b.actions or "requisitions" in b.modules, "Enable requisitions for these actions.")
         require(
-            not set(b.actions) & {"approvePR", "rejectPR"} or {"lines", "amounts"} <= set(b.fields),
+            not set(b.actions) & {"approvePR", "rejectPR"}
+            or {"lines", "amounts"} <= (set(b.fields) - set(b.hidden.get("requisitions", []))),
             "Approvers need quantities and amounts.",
         )
+    require(set(b.manualOnly) <= set(b.actions), "Manual-only actions must also be enabled for this role.")
     return dict(
-        scope=b.scope, modules=sorted(set(b.modules)), fields=sorted(set(b.fields)), automate=b.automate
+        manualOnly=sorted(set(b.manualOnly)),
+        scope=b.scope,
+        location=b.location.strip(),
+        hidden=b.hidden,
+        modules=sorted(set(b.modules)),
+        fields=sorted(set(b.fields)),
+        automate=b.automate,
     )
 
 
@@ -74,38 +109,54 @@ def permitted_authors(db, user):
 
 
 def visible(row, authors):
-    return row.get("createdBy") in authors
+    return row.get("createdBy", row.get("actor")) in authors
+
+
+def selected_fields(access, module):
+    return set(access["fields"]) - set(access.get("hidden", {}).get(module, []))
+
+
+def scalar(row, keys):
+    return {k: v for k, v in row.items() if k in keys and isinstance(v, (int, float, str, bool))}
 
 
 def project(db, user, state):
+    access = user.access
+    scope = access["scope"]
     authors = permitted_authors(db, user)
-    fields = set(user.access["fields"])
-    allowed = {"id", "date", "status", "due"}
-    for field, keys in {
-        "amounts": {"currency", "amount", "tax", "freight"},
-        "notes": {"note", "decisionNote"},
-        "supplier": {"supplier"},
-        "author": {"createdBy"},
-    }.items():
-        if field in fields:
-            allowed.update(keys)
     result = {
         "restricted": True,
         "settings": {k: state["settings"].get(k) for k in ("company", "language", "currency")},
         "records": {},
     }
-    for collection in user.access["modules"]:
+    for collection in access["modules"]:
+        if collection not in MODULES:
+            continue
+        fields = selected_fields(access, collection)
+        keys = {"id", "date", "status", "due"}
+        for field in fields:
+            keys.update(GROUPS.get(field, "").split())
         subset = []
         for row in state[collection]:
-            if not visible(row, authors):
+            if scope in ("branch", "warehouse"):
+                if not access.get("location") or row.get(scope) != access["location"]:
+                    continue
+            elif scope != "company" and not visible(row, authors):
                 continue
-            record = {k: row[k] for k in allowed if k in row}
+            record = scalar(row, keys)
             if "lines" in fields:
                 cols = {"item", "qty", "unit"}
                 if "amounts" in fields:
-                    cols.update({"price", "discount"})
+                    cols.update({"price", "discount", "amount", "tax"})
                 record["lines"] = [
-                    {k: v for k, v in line.items() if k in cols} for line in row.get("lines", [])
+                    scalar(line, cols) for line in row.get("lines", []) if isinstance(line, dict)
+                ]
+            if "entries" in fields and collection == "journal":
+                cols = {"ledger", "account"}
+                if "amounts" in fields:
+                    cols.update({"debit", "credit"})
+                record["entries"] = [
+                    scalar(entry, cols) for entry in row.get("entries", []) if isinstance(entry, dict)
                 ]
             subset.append(record)
         result["records"][collection] = subset
@@ -131,16 +182,21 @@ def command_data(db, user, state, action, data):
             require(
                 isinstance(item, dict) and set(item) <= {"item", "qty", "price"}, "Invalid requisition line."
             )
-            require("price" not in item or "amounts" in user.access["fields"], "Price entry is disabled.")
+            require(
+                "price" not in item or "amounts" in selected_fields(user.access, "requisitions"),
+                "Price entry is disabled.",
+            )
             lines.append(dict(item))
         return dict(
             lines=lines,
             department=row.data["name"] if row else "Operations",
-            note=data.get("note", "") if "notes" in user.access["fields"] else "",
+            note=data.get("note", "") if "notes" in selected_fields(user.access, "requisitions") else "",
         )
     authors = permitted_authors(db, user)
     if not any(
-        r["id"] == data.get("id") and visible(r, authors) and r.get("createdBy") != user.id
+        r["id"] == data.get("id")
+        and (user.access["scope"] == "company" or visible(r, authors))
+        and r.get("createdBy") != user.id
         for r in state["requisitions"]
     ):
         raise HTTPException(403, "Requisition unavailable or self-decision prohibited.")

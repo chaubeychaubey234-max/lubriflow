@@ -21,7 +21,7 @@ Use a disposable UAE trading company with fictional records. Apply migrations th
 
 ## Implementation boundaries
 
-- Company membership and existing read permissions still apply. Custom roles restrict workspace actions. Standard custom roles may opt into confirmed routines. Other standalone automation and administration writes remain denied. Department-only profiles restrict the team directory and document follow-ups. Other ERP views still use standard company permissions. Branch and warehouse assignments are directory metadata. Broader field-level read controls and separate export policies remain open.
+- Company membership and existing read permissions still apply. Custom roles restrict workspace actions. Standard custom roles may opt into confirmed routines. Other standalone automation and administration writes remain denied. Department-only profiles restrict the team directory and document follow-ups. Directory assignments do not set visibility by themselves. Select a private scope to enforce it. Independent per-report export grants remain open.
 - PostgreSQL notifies API listeners about committed changes using an opaque company ID. Browsers receive refresh signals without record contents. A six-second clock check covers other processes. Overview refreshes when safe. Editors and other pages receive a refresh prompt. Team writes use a shared company revision. Busy companies can see unrelated stale-edit warnings. Supplier service requests have separate per-supplier revisions.
 - The team inbox covers eligible work and operational notices. Badge preferences apply to team tasks. Channel schedules remain open. Supplier threads show a refresh prompt after changes. Real identity verification, external delivery and bank integration need provider acceptance.
 - The agent panel surfaces the existing supported actions and 50 delegated jobs per page, active first. A heartbeat means a worker recently ran its loop. It does not prove each provider is available. Automatic recovery across every module, complete multilingual coverage and load testing of historical queues remain open.
@@ -56,8 +56,34 @@ Save a personal routine and enable **Check daily**. The worker checks eligibilit
 
 The parser accepts supported English and Arabic phrases, up to eight clauses and 25 actions. It can draft orders and RFQs, submit orders for approval, check invoices, reconcile exact bank matches, propose payments and prepare stock requests. Unsupported instructions require rephrasing or manual work. Payment release, physical receiving and filing are outside this command set.
 
-## Configure private purchasing access
+## Configure private record access
 
-In **Team centre → Roles**, choose a base role and restrict the records to the employee or their department. Pick requisitions, orders, receipts or invoices and decide which fields to show. Assign this role in **Directory**, then sign in as that employee. These users receive a separate purchasing view. Department membership uses the current directory. Without a department the employee sees only their own records. Documents without a matching author stay hidden.
+In **Team centre → Roles**, choose a base role. Standard access keeps its read permissions. Private views use a separate server response containing only selected records and fields. Base-role restrictions on financial records, documents, communications and personal drafts apply first.
 
-Allow requisition creation or decisions where needed. Approvers need lines and amounts and cannot approve their own requests. Private views exclude routines and general staff reports. To enable routines for a custom role, use standard visibility and select each required operation. Standard visibility retains the base role's read access.
+| Scope | Records included |
+| --- | --- |
+| Own | Records attributed to the signed-in employee |
+| Department | Own records plus those of active colleagues in the same current department. Without a department only the employee's records appear. |
+| Company | Selected collections across the current company within base-role limits |
+| Branch or warehouse | Read-only records with an exact matching branch or warehouse ID on the record. Untagged records are excluded. |
+
+Choose the collections and optional field groups. In **Hide fields for individual record types**, disable amounts for orders while allowing item prices, for example. Check with a separate account after assigning the role under **Directory**. The server filters scalar fields, line items and journal entries. IDs, dates, due dates and status may remain visible, and requisition entry includes the active item catalogue. The private desk supports requisition entry and decisions only. Approvers need quantities and amounts. Self-approval is prohibited.
+
+**Manual-only actions** allows staff to do a task manually while excluding it from the routine planner. For example, allow order creation, conversion and submission. Mark submission manual-only. The employee can confirm creation through the agent and submit manually. Select standard visibility and explicitly allow confirmed workflows to use this feature. Private views exclude workflow execution. Sensitive role changes in production require another administrator.
+
+## Examples for reviewers
+
+Use the assistant's append option to combine tasks. Replace example IDs with active records. Check the displayed changes before confirming.
+
+| Instruction | Expected behavior |
+| --- | --- |
+| Count pending requisitions | Count only visible records with that status. Also available in the private search box. |
+| Draft RFQs then queue those invitations | Prepare invitations only for newly drafted RFQs. Missing consent blocks the transaction. |
+| Queue supplier reminders for supplier "Dune Packaging" | Only eligible messages for the named supplier. The messaging service still controls delivery. |
+| Convert sales quote SQ-000001 | Create a sales order from a valid open quote. Both permissions are required. |
+| Release production order PROD-000001 | Release a draft without recording physical consumption or output. |
+| Release reservation RES-000001 because "Customer cancelled" | Release a specific active reservation. |
+| Close RFQ RFQ-000001 because "Bidding ended" | Close an open RFQ. |
+| Cancel payment proposal PP-000001 because "Replacement requested" | Cancel an active proposal. This does not reverse a payment. |
+
+The examples use supported phrases. Unknown conditions can require manual entry. Confirmation is separate from approval, and queuing a message does not guarantee delivery. Record counts describe the current workspace snapshot, not historical totals.

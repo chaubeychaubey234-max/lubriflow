@@ -64,8 +64,11 @@ class Change(BaseModel):
     reminders: str = "all"
     departmentOnly: bool = False
     scope: str = "standard"
-    modules: list[str] = Field(default_factory=list,max_length=4)
-    fields: list[str] = Field(default_factory=list,max_length=5)
+    location: str = Field(default="",max_length=100)
+    hidden: dict[str,list[str]] = Field(default_factory=dict,max_length=80)
+    modules: list[str] = Field(default_factory=list,max_length=80)
+    fields: list[str] = Field(default_factory=list,max_length=20)
+    manualOnly: list[str] = Field(default_factory=list,max_length=200)
     automate: bool = False
     mentions: list[str] = Field(default_factory=list, max_length=20)
 
@@ -245,7 +248,9 @@ def dashboard(u=Depends(staff), db=Depends(database), page: int = Query(0, ge=0,
         .order_by(TeamEntry.updated.desc())
         .limit(50)
     )
+    from .visibility import MODULES,FIELDS
     return dict(
+        recordTypes=sorted(MODULES) if admin else [],fieldGroups=sorted(FIELDS) if admin else [],
         version=version(db, c),
         me=u.id,
         people=[

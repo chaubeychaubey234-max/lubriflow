@@ -199,8 +199,6 @@ def visible_document(user, doc):
 def snapshot(db, tenant, user, state=None):
     if state is None:
         state = load(db, tenant)
-    if restricted(user):
-        return dict(state=project(db,user,state),revision=tenant.revision,actor=dict(actor(user),rights=user.rights))
     state["attachments"] = [d for d in state["attachments"] if visible_document(user, d)]
     for doc in state["attachments"]:
         doc.pop("key", None)
@@ -226,7 +224,9 @@ def snapshot(db, tenant, user, state=None):
         state["customerPayments"] = []
     if user.role != "admin":
         state["accounts"] = state["accounts"] if user.role == "finance" else []
-    return dict(state=state, revision=tenant.revision, actor=dict(actor(user),rights=user.rights,automate=user.custom is None or user.access.get("automate",False)))
+    if restricted(user):
+        return dict(state=project(db,user,state),revision=tenant.revision,actor=dict(actor(user),rights=user.rights))
+    return dict(state=state, revision=tenant.revision, actor=dict(actor(user),rights=user.rights,manualOnly=user.access.get("manualOnly",[]),automate=user.custom is None or user.access.get("automate",False)))
 
 
 @app.get("/api/health")
@@ -300,6 +300,8 @@ _workspace_lock = Lock()
 @app.get("/api/workspace")
 def workspace(user=Depends(staff), db=Depends(database)):
     tenant = tenant_lock(db, user.tenant_id, read_only=True)
+    from .auth import verify_current_rights
+    verify_current_rights(db,user)
     if restricted(user):
         return snapshot(db,tenant,user)
     # Authenticate and resolve membership on every request, including warm reads.
@@ -323,6 +325,8 @@ def command(body: Command, user=Depends(staff), db=Depends(database)):
     # Filter the command's flushed state through the same role checks as a GET.
     # Replayed requests need the current workspace, not the historical response.
     tenant=tenant_lock(db,user.tenant_id)
+    from .auth import verify_current_rights
+    verify_current_rights(db,user)
     enforce(db,user,body.action)
     payload=command_data(db,user,load(db,tenant),body.action,body.data) if restricted(user) else body.data
     saved = {}

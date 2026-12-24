@@ -159,6 +159,7 @@ Generated with `python3 scripts/source_index.py`. Build output, installed packag
 - [`frontend/app/page.tsx`](../frontend/app/page.tsx)
 - [`frontend/app/procurement-dashboard.tsx`](../frontend/app/procurement-dashboard.tsx)
 - [`frontend/app/purchasing-view.tsx`](../frontend/app/purchasing-view.tsx)
+- [`frontend/app/record-answer.tsx`](../frontend/app/record-answer.tsx)
 - [`frontend/app/security.tsx`](../frontend/app/security.tsx)
 - [`frontend/app/styles.css`](../frontend/app/styles.css)
 - [`frontend/app/team-centre.tsx`](../frontend/app/team-centre.tsx)

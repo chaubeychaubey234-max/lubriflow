@@ -23,4 +23,4 @@ An employee can claim a visible unassigned notice, release their own task or esc
 
 ## Custom role boundaries
 
-See the [configuration guide](TEAM_OPERATIONS.md). Standard custom roles retain base visibility and narrow workspace actions. The routines permission also requires every underlying action, including order creation for conversion or award. Private purchasing roles receive a server-filtered response with selected fields and records and cannot use routines. Branch and warehouse labels do not enforce record access.
+See the [configuration guide](TEAM_OPERATIONS.md). Standard custom roles retain base visibility and narrow workspace actions. The routines permission also requires every underlying action, including order creation for conversion or award. Manual-only actions stay unavailable to the workflow planner. Private roles receive a server-filtered response across selected collections and cannot run routines. Location scopes match explicit record tags. Directory labels alone do not grant access.

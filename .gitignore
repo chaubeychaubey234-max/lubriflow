@@ -36,3 +36,4 @@ htmlcov/
 .venv
 frontend/.team-build/
 frontend/.ops-build/
+frontend/.scope-build/

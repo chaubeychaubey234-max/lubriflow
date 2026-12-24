@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 const config: NextConfig = {
-  distDir:process.env.OPS_REVIEW==="1"?".ops-build":process.env.TEAM_REVIEW==="1"?".team-build":".next",
+  distDir:process.env.SCOPE_REVIEW==="1"?".scope-build":process.env.OPS_REVIEW==="1"?".ops-build":process.env.TEAM_REVIEW==="1"?".team-build":".next",
   poweredByHeader: false,
   output: "standalone",
   async rewrites() {

@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
     assert.ok(
       [
         "http://127.0.0.1:3317",
+        "http://127.0.0.1:3327",
         "http://127.0.0.1:3324",
         "http://127.0.0.1:3321",
       ].includes(base),
@@ -43,7 +44,7 @@ const assert = require("node:assert/strict");
     await button(d, "Update department").waitFor();
     await button(d, "Roles").click();
     await d.locator("[name=name]").fill("Procurement clerk");
-    await d.locator("[value=comment]").check();
+    await d.locator("[name=actions][value=comment]").check();
     await button(d, "Save role").click();
     await d
       .locator("option")

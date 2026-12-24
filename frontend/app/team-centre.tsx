@@ -27,6 +27,20 @@ function fields(e: FormEvent<HTMLFormElement>) {
   for (const k of ["mentions", "actions", "fields", "modules"])
     data[k] = f.getAll(k);
   for (const k of ["due", "fromDay", "untilDay"]) if (!data[k]) delete data[k];
+  if (f.has("scope")) {
+    data.manualOnly = f
+      .getAll("manualOnly")
+      .filter((a) => data.actions.includes(a));
+    data.hidden = {};
+    for (const module of data.modules) {
+      const excluded = f
+        .getAll("hide." + module)
+        .filter((k) => data.fields.includes(k));
+      if (excluded.length) data.hidden[module] = excluded;
+    }
+    for (const k of Object.keys(data))
+      if (k.startsWith("hide.")) delete data[k];
+  }
   return data;
 }
 function thread(row: Row) {
@@ -671,8 +685,8 @@ export function TeamCentre({
                 <p>
                   Choose permitted workspace actions within a standard role.
                   Standard access retains existing read permissions. Restricted
-                  views only return selected purchasing data. Conversion and
-                  award also require order creation.
+                  views show selected records within the base role. Conversion
+                  and award also require order creation.
                 </p>
                 <label>
                   Edit role
@@ -719,52 +733,92 @@ export function TeamCentre({
                       defaultValue={data.policies[edit]?.scope || "standard"}
                     >
                       <option value="standard">Standard role workspace</option>
-                      <option value="own">Purchasing desk · my records</option>
+                      <option value="company">
+                        Company · selected records
+                      </option>
+                      <option value="branch">One branch · read only</option>
+                      <option value="warehouse">
+                        One warehouse · read only
+                      </option>
+                      <option value="own">Private desk · my records</option>
                       <option value="department">
-                        Purchasing desk · my department
+                        Private desk · my department
                       </option>
                     </select>
                   </label>
                   <p>
-                    For the purchasing desk, select record types and optional
-                    fields. IDs, dates and status are always shown. Only
-                    requisition entry and decisions are supported. Decisions
-                    require lines and amounts.
+                    <label>
+                      Branch or warehouse ID for location views
+                      <input
+                        name="location"
+                        maxLength={100}
+                        defaultValue={data.policies[edit]?.location}
+                        placeholder="WH-MAIN"
+                      />
+                    </label>
+                    Location views include only records explicitly tagged with
+                    the matching ID. For private access select record types and
+                    optional fields. IDs, dates and status are always shown.
+                    Only requisition entry and decisions are supported.
+                    Decisions require lines and amounts.
                   </p>
                   <div className="team-rights">
-                    {["requisitions", "orders", "receipts", "invoices"].map(
-                      (k) => (
-                        <label key={k}>
-                          <input
-                            name="modules"
-                            type="checkbox"
-                            value={k}
-                            defaultChecked={data.policies[
-                              edit
-                            ]?.modules?.includes(k)}
-                          />
-                          {k}
-                        </label>
-                      ),
-                    )}
+                    {data.recordTypes.map((k: string) => (
+                      <label key={k}>
+                        <input
+                          name="modules"
+                          type="checkbox"
+                          value={k}
+                          defaultChecked={data.policies[
+                            edit
+                          ]?.modules?.includes(k)}
+                        />
+                        {k}
+                      </label>
+                    ))}
                   </div>
                   <div className="team-rights">
-                    {["lines", "amounts", "supplier", "notes", "author"].map(
-                      (k) => (
-                        <label key={k}>
-                          <input
-                            name="fields"
-                            type="checkbox"
-                            value={k}
-                            defaultChecked={data.policies[
-                              edit
-                            ]?.fields?.includes(k)}
-                          />
-                          {k}
-                        </label>
-                      ),
-                    )}
+                    {data.fieldGroups.map((k: string) => (
+                      <label key={k}>
+                        <input
+                          name="fields"
+                          type="checkbox"
+                          value={k}
+                          defaultChecked={data.policies[edit]?.fields?.includes(
+                            k,
+                          )}
+                        />
+                        {k}
+                      </label>
+                    ))}
                   </div>
+                  <details>
+                    <summary>Hide fields for individual record types</summary>
+                    <p>
+                      Checked fields are hidden even when enabled above. This
+                      only applies to private views.
+                    </p>
+                    {data.recordTypes.map((m: string) => (
+                      <details key={m}>
+                        <summary>{m}</summary>
+                        <div className="team-rights">
+                          {data.fieldGroups.map((k: string) => (
+                            <label key={k}>
+                              <input
+                                type="checkbox"
+                                name={"hide." + m}
+                                value={k}
+                                defaultChecked={data.policies[edit]?.hidden?.[
+                                  m
+                                ]?.includes(k)}
+                              />
+                              {k}
+                            </label>
+                          ))}
+                        </div>
+                      </details>
+                    ))}
+                  </details>
                   <label>
                     <input
                       type="checkbox"
@@ -789,6 +843,29 @@ export function TeamCentre({
                       </label>
                     ))}
                   </div>
+                  <details>
+                    <summary>Manual-only actions</summary>
+                    <p>
+                      Keep these permissions for staff while blocking their use
+                      in confirmed workflows and daily checks. Select the action
+                      above as well.
+                    </p>
+                    <div className="team-rights">
+                      {data.choices[base].map((a: string) => (
+                        <label key={a}>
+                          <input
+                            type="checkbox"
+                            name="manualOnly"
+                            value={a}
+                            defaultChecked={data.policies[
+                              edit
+                            ]?.manualOnly?.includes(a)}
+                          />
+                          {a.replace(/([A-Z])/g, " $1")}
+                        </label>
+                      ))}
+                    </div>
+                  </details>
                   <button>{ar ? "حفظ الدور" : "Save role"}</button>
                 </form>
               </>
