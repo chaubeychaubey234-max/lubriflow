@@ -3,6 +3,7 @@
 from fastapi import HTTPException
 from sqlalchemy import select
 from .models import TeamEntry
+from .amendments import CHANGES
 from .domain import COLLECTIONS, require
 
 # Collections are never returned wholesale. Adding a new table requires an explicit review.
@@ -21,7 +22,9 @@ GROUPS = {
     "dates": "validFrom validUntil scheduledFor",
 }
 FIELDS = set(GROUPS) | {"lines", "entries"}
-WRITES = {"requisition", "approvePR", "rejectPR"}
+
+
+WRITES = set(CHANGES) | {"requisition", "approvePR", "rejectPR"}
 
 
 def restrictions(db, c, user_id, role):
@@ -60,16 +63,26 @@ def validate(b):
     if b.scope != "standard":
         require(
             b.modules and set(b.actions) <= WRITES and not b.automate,
-            "Restricted views support requisition entry and decisions only.",
+            "Choose supported private desk operations.",
         )
-        require(not b.actions or "requisitions" in b.modules, "Enable requisitions for these actions.")
+        for action in b.actions:
+            module = CHANGES.get(action, ("requisitions",))[0]
+            require(module in b.modules, "Enable " + module + " for this action.")
+            if action == "adjustRequest":
+                require(
+                    "lines" in set(b.fields) - set(b.hidden.get(module, [])),
+                    "Quantity changes require lines.",
+                )
         require(
             not set(b.actions) & {"approvePR", "rejectPR"}
             or {"lines", "amounts"} <= (set(b.fields) - set(b.hidden.get("requisitions", []))),
             "Approvers need quantities and amounts.",
         )
     require(set(b.manualOnly) <= set(b.actions), "Manual-only actions must also be enabled for this role.")
+    from .access_reports import validate_grants
+
     return dict(
+        **validate_grants(b, MODULES),
         manualOnly=sorted(set(b.manualOnly)),
         scope=b.scope,
         location=b.location.strip(),
@@ -168,6 +181,23 @@ def project(db, user, state):
 
 
 def command_data(db, user, state, action, data):
+    if action in CHANGES:
+        group = CHANGES[action][0]
+        if group not in user.access["modules"] or user.access["scope"] not in (
+            "company",
+            "department",
+            "own",
+        ):
+            raise HTTPException(403, "Document unavailable.")
+        authors = permitted_authors(db, user)
+        if not any(
+            row["id"] == data.get("id") and (user.access["scope"] == "company" or visible(row, authors))
+            for row in state[group]
+        ):
+            raise HTTPException(403, "Document unavailable.")
+        keys = {"id", "reason"} | ({"item", "qty"} if action == "adjustRequest" else {"due"})
+        require(set(data) == keys, "Only the selected change is allowed.")
+        return dict(data)
     if action not in WRITES or "requisitions" not in user.access["modules"]:
         raise HTTPException(403, "This action is outside the purchasing view.")
     if action == "requisition":

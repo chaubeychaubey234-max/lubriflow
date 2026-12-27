@@ -99,6 +99,23 @@ def parse(raw):
     steps = []
     for original in parts:
         phrase = original.lower()
+        update = re.fullmatch(
+            r'(?:reschedule|move|change due date for|غيّر موعد) ((?:po|bill)-[0-9]{6,12}) (?:to|إلى) ([0-9]{4}-[0-9]{2}-[0-9]{2}) (?:because|بسبب) "([^"]{2,180})"',
+            phrase,
+        )
+        qty = re.fullmatch(
+            r'(?:set|change|عدّل) (pr-[0-9]{6,12}) (itm-[0-9]{6,12}) (?:quantity to|to|إلى) ([0-9]+(?:\.[0-9]{1,6})?) (?:because|بسبب) "([^"]{2,180})"',
+            phrase,
+        )
+        if update or qty:
+            ref = (update or qty)[1].upper()
+            action = (
+                ("reschedulePO" if ref.startswith("PO-") else "changeBillDue") if update else "adjustRequest"
+            )
+            require(not any(x[2] == ref and x[0] == "amend" for x in steps), "Duplicate amendment.")
+            data = dict(due=update[2]) if update else dict(item=qty[2].upper(), qty=qty[3])
+            steps.append(("amend", action, ref, dict(data, reason=original.split('"')[1])))
+            continue
         direct = re.fullmatch(
             r'(.+?) ([a-z]+)-(\d{6,12})(?: (?:because|reason|بسبب) "([^"]{2,180})")?', phrase
         )
@@ -185,10 +202,13 @@ def plan(state, identity, body, rights):
         ensure(identity, action)
         if action == "queueSupplierMessage":
             require("delivery" not in paused, "Delivery is paused.")
-        if action in {"paymentProposal", "cancelPaymentProposal", "reconcileBank", "match"}:
+        if action in {"changeBillDue", "paymentProposal", "cancelPaymentProposal", "reconcileBank", "match"}:
             require("finance" not in paused, "Finance automation is paused.")
     for index, (key, action, ref, supplier) in enumerate(parsed, 1):
-        if key == "direct":
+        if key == "amend":
+            options = [(action, dict(supplier, id=ref))]
+            supplier = ""
+        elif key == "direct":
             data = {"id": ref}
             if supplier:
                 data["reason"] = supplier

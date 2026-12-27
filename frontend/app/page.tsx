@@ -1,5 +1,6 @@
 "use client";
 import {TeamCentre,SupplierDesk} from "./team-centre";
+import AmendmentForm from "./amendment-form";
 import PurchasingView from "./purchasing-view";
 import CashReview from "./cash-review";
 import OperationsCentre from "./operations-centre";
@@ -108,8 +109,8 @@ async function api(path: string, body?: unknown, method?: string) {
   }
 }
 const permissions: Record<string, string[]> = {
-  requester: ["requisition", "comment"],
-  buyer: [
+  requester: ["adjustRequest","requisition", "comment"],
+  buyer: ["adjustRequest","reschedulePO",
     "createRFQ", "closeRFQ", "queueSupplierMessage", "cancelSupplierMessage",
     "supplier",
     "editSupplier",
@@ -135,7 +136,7 @@ const permissions: Record<string, string[]> = {
   production: ["bom", "productionOrder", "releaseProduction", "consumeProduction", "finishProduction", "cancelProduction", "reserveStock", "releaseReservation"],
   quality: ["accept", "rejectReceipt", "comment", "stockDisposition"],
   sales: ["salesOrder", "deliverSale", "salesInvoice", "customerPayment", "comment", "salesQuote", "convertSalesQuote", "salesReturn", "customerCredit", "reserveStock", "releaseReservation", "closeSalesOrder"],
-  finance: [
+  finance: ["changeBillDue",
     "landedCost", "customerCredit", "confirmOpeningCost",
     "approve",
     "invoice",
@@ -372,7 +373,7 @@ export default function Workspace() {
     let currentRequest = true;
     const run = async () => {
       try {
-        if (page === "books" && ["admin","finance"].includes(actor.role)) {
+        if (page === "books" && !actor.blockReports?.includes("finance") && ["admin","finance"].includes(actor.role)) {
           const result=await api("/finance?start=" + period.start + "&end=" + period.end);
           if(currentRequest) setFinance(result);
         }
@@ -380,7 +381,7 @@ export default function Workspace() {
           setRuns(await api("/automation"));
           setAutomationPreview(await api("/automation/preview"));
         }
-        if (page === "stockPositions") setInventory(await api("/inventory-report"));
+        if (page === "stockPositions" && !actor.blockReports?.includes("inventory")) setInventory(await api("/inventory-report"));
         if (["settings", "orders", "overview"].includes(page) && actor.role === "admin")
           setUsers(await api("/users"));
         if (page === "settings" && actor.role === "admin")
@@ -1406,7 +1407,13 @@ export default function Workspace() {
         <button onClick={refresh}>Retry</button>
       </main>
     );
-  if(state.restricted)return <PurchasingView state={state} actor={actor} api={api} refresh={refresh} revision={revision} companies={companies} company={selectedCompany}/>;
+  const permitsCSV=(key:string)=>actor.exports===null||actor.exports?.includes(key);
+  const exportGroup=async(key:string,name=key)=>{
+    const params=new URLSearchParams({key,revision:String(revision),start:period.start,end:period.end});
+    const result=await api("/export?"+params);
+    downloadCSV(name,result.rows);
+  };
+  if(state.restricted)return <PurchasingView exportGroup={exportGroup} state={state} actor={actor} api={api} refresh={refresh} revision={revision} companies={companies} company={selectedCompany}/>;
   const current = pages[page];
   const shortcuts=tasks.filter(([key,,,roles])=>contexts[page]?.includes(key)&&roles.split(" ").includes(actor.role));
   return (
@@ -1550,14 +1557,13 @@ export default function Workspace() {
                 </div>
                 <button
                   className="small"
-                  onClick={() =>
-                    downloadCSV(current.collection!, state[current.collection!])
-                  }
+                  disabled={!permitsCSV(current.collection!)} onClick={()=>exportGroup(current.collection!).catch(e=>setMessage(e.message))}
                 >
                   <Download size={15} />
                   Export CSV
                 </button>
               </div>
+              <AmendmentForm key={current.collection+revision} group={current.collection} rows={state[current.collection]} actor={actor.id} can={k=>can(actor,k)} save={(a,d)=>command(a,d,false)} ar={language==="ar"} busy={busy}/>
               {rowsTable(current.collection, state[current.collection])}
             </section>
           )}
@@ -1609,11 +1615,12 @@ export default function Workspace() {
                 <button onClick={() => open("asset")}>{language==="ar"?"رسملة أصل":"Capitalise asset"}</button>
                 <button onClick={() => open("depreciate")}>{language==="ar"?"الإهلاك":"Depreciation"}</button>
                 <button onClick={() => open("taxWorkpaper")}>{language==="ar"?"ورقة الضريبة":"Tax workpaper"}</button>
-                {state.settings.country === "AE" && ["admin", "finance"].includes(actor.role) && <button onClick={() => task(async () => setUaeVatRecon(await api(`/uae-vat/reconciliation?start=${encodeURIComponent(period.start)}&end=${encodeURIComponent(period.end)}`)))}>{language==="ar"?"تسوية ضريبة القيمة المضافة":"UAE VAT reconciliation"}</button>}
-                {state.settings.country === "AE" && ["admin", "finance"].includes(actor.role) && <button onClick={() => task(async () => setUaeCompliance({corporateTax: await api(`/uae-compliance/corporate-tax-foundation?start=${encodeURIComponent(period.start)}&end=${encodeURIComponent(period.end)}`), einvoice: await api('/uae-compliance/einvoice-readiness')}))}>{language==="ar"?"فحوص الجاهزية الإماراتية":"UAE readiness checks"}</button>}
+                {state.settings.country === "AE" && !actor.blockReports?.includes("tax") && ["admin", "finance"].includes(actor.role) && <button onClick={() => task(async () => setUaeVatRecon(await api(`/uae-vat/reconciliation?start=${encodeURIComponent(period.start)}&end=${encodeURIComponent(period.end)}`)))}>{language==="ar"?"تسوية ضريبة القيمة المضافة":"UAE VAT reconciliation"}</button>}
+                {state.settings.country === "AE" && !actor.blockReports?.includes("tax") && ["admin", "finance"].includes(actor.role) && <button onClick={() => task(async () => setUaeCompliance({corporateTax: await api(`/uae-compliance/corporate-tax-foundation?start=${encodeURIComponent(period.start)}&end=${encodeURIComponent(period.end)}`), einvoice: await api('/uae-compliance/einvoice-readiness')}))}>{language==="ar"?"فحوص الجاهزية الإماراتية":"UAE readiness checks"}</button>}
                 <button onClick={() => open("closePeriod")}>{language==="ar"?"إغلاق الفترة":"Close period"}</button>
               </div>
-              {["admin","finance"].includes(actor.role) && <CashReview key={actor.id+":"+selectedCompany} revision={revision} company={state.settings.company} ar={language==="ar"} api={api} download={downloadCSV} refresh={refresh}/>}
+              {actor.blockReports?.includes("finance")&&<p role="status">Financial reports are disabled for this role.</p>}
+              {!actor.blockReports?.includes("cash")&&["admin","finance"].includes(actor.role) && <CashReview key={actor.id+":"+selectedCompany} revision={revision} company={state.settings.company} ar={language==="ar"} api={api} download={downloadCSV} refresh={refresh}/>}
               {finance && (
                 <>
                   <section className="panel">
@@ -1621,7 +1628,7 @@ export default function Workspace() {
                     <p>{period.start} – {period.end} · {state.settings.currency}</p>
                     {([["trial","Trial balance","ميزان المراجعة"],["ledgerDrilldown","General ledger","دفتر الأستاذ"],["ageing","Invoice ageing","أعمار الفواتير"],["reconciliation","Control balances","أرصدة الحسابات الرقابية"],["budgetPerformance","Budget performance","أداء الموازنة"],["cashFlow","Cash movements","الحركات النقدية"]] as const).map(([id,en,ar])=>{
                       const rows=id==="cashFlow"?finance.reports.cashFlow.entries:finance.reports[id];
-                      return <button key={id} disabled={!rows.length} onClick={()=>downloadCSV(id+"-"+period.start+"-"+period.end,rows)}>{language==="ar"?ar:en} CSV</button>
+                      return <button key={id} disabled={!rows.length||!permitsCSV("report."+id)} onClick={()=>exportGroup("report."+id,id+"-"+period.start+"-"+period.end).catch(e=>setMessage(e.message))}>{language==="ar"?ar:en} CSV</button>
                     })}
                   </section>
                   <AccountingWorkbench key={financeStart?.stamp} initial={financeStart} state={state} finance={finance} busy={busy} submit={(a,d)=>command(a,d,false)} />

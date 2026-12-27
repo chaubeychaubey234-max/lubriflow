@@ -327,19 +327,23 @@ export default function CashReview({
           </div>
           <button
             disabled={!rows.length}
-            onClick={() =>
-              download(
-                "open-invoices-" + currency + "-" + data.asOf,
-                rows.map((r) => ({
-                  ...r,
-                  company,
-                  asOf: data.asOf,
-                  events: r.activity
-                    .map((a: Row) => [a.date, a.kind, a.id, a.amount].join(" "))
-                    .join(" | "),
-                })),
-              )
-            }
+            onClick={async () => {
+              try {
+                const result = await api(
+                  "/export?key=report.openInvoices&revision=" +
+                    revision +
+                    "&currency=" +
+                    encodeURIComponent(currency),
+                );
+                const keys = new Set(rows.map((r: Row) => r.key));
+                download(
+                  "open-invoices-" + currency + "-" + data.asOf,
+                  result.rows.filter((r: Row) => keys.has(r.key)),
+                );
+              } catch (e) {
+                fail((e as Error).message);
+              }
+            }}
           >
             {t("Open invoices CSV", "تصدير الفواتير CSV")}
           </button>

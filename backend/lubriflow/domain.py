@@ -19,9 +19,9 @@ COLLECTIONS = (
     "accounts portalSubmissions branches bins taxProfiles customers contracts approvalPolicies automationRules salesOrders deliveries salesInvoices customerPayments bankStatements assets depreciationRuns exchangeRates taxReturns audit"
 ).split()
 PERMISSIONS = {
-    "requester": {"requisition", "comment"},
+    "requester": {"adjustRequest", "requisition", "comment"},
     "buyer": set(
-        "requisition forecastRequisition supplier item editSupplier editItem quote award order editOrder submit convert "
+        "adjustRequest reschedulePO requisition forecastRequisition supplier item editSupplier editItem quote award order editOrder submit convert "
         "dispatch ack cancel close preclose priceAgreement comment createRFQ closeRFQ queueSupplierMessage cancelSupplierMessage".split()
     ),
     "approver": set("approvePR rejectPR approve reject comment approveStockCount".split()),
@@ -30,7 +30,7 @@ PERMISSIONS = {
     "quality": {"accept", "rejectReceipt", "comment", "stockDisposition"},
     "sales": set("salesOrder deliverSale salesInvoice customerPayment comment salesQuote convertSalesQuote salesReturn customerCredit reserveStock releaseReservation closeSalesOrder".split()),
     "finance": set(
-        "approve invoice editInvoice voidInvoice match post pay reversePayment credit comment "
+        "changeBillDue approve invoice editInvoice voidInvoice match post pay reversePayment credit comment "
         "account journal reverseJournal linkSubmission rejectSubmission bankStatement bankStatementImport bankImportMapping reconcileBank reconcileBankGroup reconcileBankSplit "
         "asset depreciate exchangeRate taxWorkpaper closePeriod closeYear landedCost customerCredit confirmOpeningCost requestSettingsChange approveSettingsChange paymentProposal approvePaymentProposal recordPaymentProposal cancelPaymentProposal".split()
     ),
@@ -608,6 +608,9 @@ def perform(s, action, d, actor):
     if action in {"createRFQ", "closeRFQ", "supplierMessaging", "messagingPolicy", "queueSupplierMessage", "cancelSupplierMessage"}:
         from .messaging import message_action
         return message_action(s, action, d, actor)
+    from .amendments import CHANGES,amend
+    if action in CHANGES:
+        return amend(s,action,d,actor)
     if action in {"supplier", "editSupplier"}:
         email = text(d.get("email", ""))
         require(not email or re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email), "Enter a valid email.")

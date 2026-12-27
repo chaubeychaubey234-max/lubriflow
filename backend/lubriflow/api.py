@@ -14,7 +14,8 @@ from sqlalchemy import select, delete, text as sql_text
 from sqlalchemy.exc import IntegrityError
 from .team import router as team_router
 from .team_access import enforce
-from .visibility import restricted, project, command_data
+from .visibility import restricted, project, command_data, MODULES
+from .access_reports import authorize, export_rights, FINANCIAL
 from .config import settings
 from .db import database
 from .models import Tenant, User, LoginSession, AutomationRun, now
@@ -225,8 +226,8 @@ def snapshot(db, tenant, user, state=None):
     if user.role != "admin":
         state["accounts"] = state["accounts"] if user.role == "finance" else []
     if restricted(user):
-        return dict(state=project(db,user,state),revision=tenant.revision,actor=dict(actor(user),rights=user.rights))
-    return dict(state=state, revision=tenant.revision, actor=dict(actor(user),rights=user.rights,manualOnly=user.access.get("manualOnly",[]),automate=user.custom is None or user.access.get("automate",False)))
+        return dict(state=project(db,user,state),revision=tenant.revision,actor=dict(actor(user),exports=export_rights(user),blockReports=user.access.get("blockReports",[]),rights=user.rights))
+    return dict(state=state, revision=tenant.revision, actor=dict(actor(user),exports=export_rights(user),blockReports=user.access.get("blockReports",[]),rights=user.rights,manualOnly=user.access.get("manualOnly",[]),automate=user.custom is None or user.access.get("automate",False)))
 
 
 @app.get("/api/health")
@@ -340,6 +341,35 @@ def command(body: Command, user=Depends(staff), db=Depends(database)):
     response = JSONResponse(dict(**output, result=result, duplicate=duplicate))
     db.commit()
     return response
+
+
+@app.get("/api/export")
+def export_rows(key:str,revision:int,currency:str="",start:str="2000-01-01",end:str|None=None,user=Depends(staff),db=Depends(database)):
+    from .auth import verify_current_rights
+    tenant=tenant_lock(db,user.tenant_id,read_only=True)
+    verify_current_rights(db,user)
+    authorize(user,key)
+    require(revision==tenant.revision,"The data changed. Refresh before exporting.")
+    if key.startswith("report."):
+        role(user,"admin","finance")
+        name=key.removeprefix("report.")
+        require(not restricted(user),"Unsupported report.")
+        if name=="openInvoices":
+            from .cash_review import outlook
+            state=load(db,tenant)
+            result=outlook(state,today())
+            return {"rows":[dict(row,company=state["settings"]["company"],asOf=result["asOf"],events=" | ".join(" ".join(str(event[k]) for k in ("date","kind","id","amount")) for event in row["activity"])) for row in result["rows"] if row["currency"]==currency]}
+        require(name in FINANCIAL,"Unsupported report.")
+        rows=reports(load(db,tenant),start,end or today())[name]
+        if name=="cashFlow": rows=rows["entries"]
+    else:
+        require(key in MODULES,"Unknown collection.")
+        state=snapshot(db,tenant,user)["state"]
+        records=state["records"] if restricted(user) else state
+        require(key in records,"Collection unavailable.")
+        rows=records[key]
+    # Match the scalar columns of the browser CSV. Never return nested credentials or internal keys.
+    return {"rows":[{k:v for k,v in row.items() if isinstance(v,(str,int,float,bool))} for row in rows]}
 
 
 @app.get("/api/finance")

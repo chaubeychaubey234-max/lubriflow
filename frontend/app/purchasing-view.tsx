@@ -1,6 +1,7 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import type { Row } from "./forms";
+import AmendmentForm from "./amendment-form";
 import RecordAnswer from "./record-answer";
 
 export default function PurchasingView({
@@ -9,6 +10,7 @@ export default function PurchasingView({
   api,
   refresh,
   revision,
+  exportGroup,
   companies,
   company,
 }: {
@@ -17,6 +19,7 @@ export default function PurchasingView({
   api: (p: string, b?: unknown) => Promise<any>;
   refresh: () => Promise<unknown>;
   revision: number;
+  exportGroup: (k: string) => Promise<void>;
   companies: Row[];
   company: string;
 }) {
@@ -182,6 +185,23 @@ export default function PurchasingView({
             <h2>
               {group} · {rows.length}
             </h2>
+            {actor.exports?.includes(group) && (
+              <button
+                onClick={() => exportGroup(group).catch((e) => say(e.message))}
+              >
+                {t("Export all permitted rows", "تصدير جميع السجلات المسموحة")}{" "}
+                · CSV
+              </button>
+            )}
+            <AmendmentForm
+              group={group}
+              rows={rows}
+              actor={actor.id}
+              can={(k) => actor.custom.includes(k)}
+              ar={ar}
+              busy={busy}
+              save={write}
+            />
             {rows.map((r, index) => (
               <details key={r.id || index}>
                 <summary>

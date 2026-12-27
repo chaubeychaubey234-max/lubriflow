@@ -68,6 +68,8 @@ class Change(BaseModel):
     hidden: dict[str,list[str]] = Field(default_factory=dict,max_length=80)
     modules: list[str] = Field(default_factory=list,max_length=80)
     fields: list[str] = Field(default_factory=list,max_length=20)
+    exports: list[str] = Field(default_factory=list,max_length=90)
+    blockReports: list[str] = Field(default_factory=list,max_length=10)
     manualOnly: list[str] = Field(default_factory=list,max_length=200)
     automate: bool = False
     mentions: list[str] = Field(default_factory=list, max_length=20)
@@ -249,7 +251,9 @@ def dashboard(u=Depends(staff), db=Depends(database), page: int = Query(0, ge=0,
         .limit(50)
     )
     from .visibility import MODULES,FIELDS
+    from .access_reports import REPORT_ROUTES,REPORT_EXPORTS
     return dict(
+        reportTypes=sorted(REPORT_ROUTES) if admin else [],reportExports=sorted(REPORT_EXPORTS) if admin else [],
         recordTypes=sorted(MODULES) if admin else [],fieldGroups=sorted(FIELDS) if admin else [],
         version=version(db, c),
         me=u.id,

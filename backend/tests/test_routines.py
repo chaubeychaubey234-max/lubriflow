@@ -324,3 +324,118 @@ def test_phrases_preserve_reason_and_target():
     )
     assert tasks[0][3] == "Owner DXB"
     assert tasks[1] == ("followups", "queueSupplierMessage", "", "dune packaging")
+
+
+def test_authorized_changes(client):
+    _, item, po = setup_order(client)
+    pr = mutation(client, "requisition", dict(lines=[dict(item=item, qty=2, price=5)])).json()["result"]["id"]
+    instruction = f'Change {pr} {item} quantity to 7 because "Forecast" then reschedule {po} to 2035-03-21 because "New ETA"'
+    response = workflow(client, instruction)
+    assert response.is_success, response.text
+    plan = response.json()
+    assert plan["steps"][0]["effects"][0]["before"] == 2
+    assert client.get("/api/workspace").json()["state"]["requisitions"][0]["lines"][0]["qty"] == 2
+    assert confirm(client, plan).is_success
+    assert confirm(client, plan).is_success
+    state = client.get("/api/workspace").json()["state"]
+    assert state["requisitions"][0]["lines"][0]["qty"] == 7
+    assert state["orders"][0]["due"] == "2035-03-21"
+    assert len(state["orders"][0]["changeLog"]) == 1
+    assert mutation(client, "submit", dict(id=po)).is_success
+    assert workflow(client, f'Reschedule {po} to 2036-01-01 because "Revision"').status_code == 400
+
+
+def test_scoped_changes_and_csv(client):
+    _, item, _ = setup_order(client)
+    employee, login = account(client, "requester")
+    role = send(
+        client,
+        "policy",
+        name="Writer",
+        base="requester",
+        scope="own",
+        modules=["requisitions"],
+        fields=["lines"],
+        actions=["requisition", "adjustRequest"],
+        exports=["requisitions"],
+    )
+    send(client, "person", id=employee, policy=role)
+    assert client.post("/api/auth/login", json=login).is_success
+    pr = mutation(client, "requisition", dict(lines=[dict(item=item, qty=2)])).json()["result"]["id"]
+    assert (
+        mutation(
+            client, "adjustRequest", dict(id=pr, item=item, qty=3, reason="Additional unit", price=9)
+        ).status_code
+        == 400
+    )
+    changed = mutation(client, "adjustRequest", dict(id=pr, item=item, qty=3, reason="Additional unit"))
+    assert changed.is_success and "price" not in changed.text
+    rev = changed.json()["revision"]
+    assert client.get(f"/api/export?key=items&revision={rev}").status_code == 403
+    out = client.get(f"/api/export?key=requisitions&revision={rev}")
+    assert out.json()["rows"][0]["id"] == pr and "price" not in out.text
+    assert client.get(f"/api/export?key=requisitions&revision={rev - 1}").status_code == 400
+
+
+def test_report_and_download_independent(client):
+    employee, login = account(client, "finance")
+    role = send(
+        client,
+        "policy",
+        name="Analyst",
+        base="finance",
+        exports=["report.trial"],
+        blockReports=["tax", "inventory", "cash"],
+    )
+    send(client, "person", id=employee, policy=role)
+    assert client.post("/api/auth/login", json=login).is_success
+    rev = client.get("/api/workspace").json()["revision"]
+    assert client.get("/api/finance").is_success
+    for path in ("uae-vat/reconciliation", "inventory-report", "assist/cash", "stock-trace"):
+        assert client.get("/api/" + path).status_code == 403
+    assert client.get(f"/api/export?key=report.trial&revision={rev}").is_success
+    assert client.get(f"/api/export?key=report.ageing&revision={rev}").status_code == 403
+
+
+def test_bill_due_date_stops_after_matching(client):
+    _, item, po = setup_order(client)
+    for action in ("submit", "approve", "dispatch"):
+        assert mutation(client, action, dict(id=po)).is_success
+    lines = [dict(item=item, qty=10, price=5)]
+    assert mutation(client, "receipt", dict(po=po, lines=lines)).is_success
+    bill = mutation(client, "invoice", dict(po=po, number="D-1", lines=lines, amount=52.5, tax=5)).json()[
+        "result"
+    ]["id"]
+    response = workflow(
+        client, f'Change due date for {bill} to 2034-01-04 because "Revised terms" then match {bill}'
+    )
+    assert response.is_success, response.text
+    assert confirm(client, response.json()).is_success
+    doc = client.get("/api/workspace").json()["state"]["invoices"][0]
+    assert doc["due"] == "2034-01-04" and doc["status"] == "Matched" and doc["amount"] == 52.5
+    assert (
+        mutation(client, "changeBillDue", dict(id=bill, due="2034-01-07", reason="Late")).status_code == 400
+    )
+
+
+def test_disallowed_export_configuration(client):
+    send(
+        client,
+        "policy",
+        400,
+        name="Private",
+        base="buyer",
+        scope="own",
+        modules=["orders"],
+        exports=["invoices"],
+    )
+    send(client, "policy", 400, name="Accounting", base="buyer", exports=["report.trial"])
+    send(
+        client,
+        "policy",
+        400,
+        name="Invalid",
+        base="finance",
+        exports=["report.trial"],
+        blockReports=["finance"],
+    )

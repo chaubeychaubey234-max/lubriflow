@@ -90,9 +90,11 @@ def staff(request: Request, user=Depends(current_user), db=Depends(database)):
     from .workflow_steps import effect_digest
     from .models import TeamEntry
     access=restrictions(db,tenant_id,user.id,selected_role)
+    from .access_reports import check_report
+    check_report(access,request.scope["route"].path if request.scope.get("route") else request.url.path)
     profile=db.get(TeamEntry,(tenant_id,"person",user.id))
     rights=effect_digest([selected_role,access,profile.data if profile else None])
-    if access.get("scope","standard")!="standard" and request.url.path not in ("/api/workspace","/api/team/clock","/api/team/events"):
+    if access.get("scope","standard")!="standard" and request.url.path not in ("/api/workspace","/api/export","/api/team/clock","/api/team/events"):
         raise HTTPException(403,"Restricted purchasing view.")
     custom = policy(db, tenant_id, user.id, selected_role)
     agent = bool(access.get("automate")) and request.scope.get("route") is not None and request.scope["route"].path in {

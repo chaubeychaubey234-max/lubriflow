@@ -17,11 +17,11 @@ Use a disposable UAE trading company with fictional records. Apply migrations th
 - **Vacation cover** lasts up to 90 days. Choose a colleague with the same department, role and workspace permissions. Save any role change first. Coverage grants follow-up access only. Open overdue tasks escalate in the inbox to the first, second and third reporting levels on overdue days 1, 3 and 5 respectively, subject to access. The operational date is UTC. Priority mode limits unread alerts to mentions and overdue work.
 - **Bank change verification** records a callback request, then a verification and a second independent review by finance or administration. Use an existing trusted contact channel outside this system. Record only a case identifier such as CASE-123. No account change is executed. This is a review record and cannot establish the identity of the caller.
 - **Agent recovery** starts a fresh review for supported job types. Always reselect and check the current records. No previous confirmation is reused. Unknown job types reopen the general planner.
-- **File scanning** requires a working clamscan installation and current signatures on the API host in production. A failed or unavailable scan prevents storage. Local development and tests require SCAN_UPLOADS=true to exercise the external scanner. The stock application container does not provision signatures. Validate with an approved scanner before enabling commercial uploads.
+- **File scanning** requires a working clamscan installation and current signatures on the API host in production. A failed or unavailable scan prevents storage. Local development and tests require SCAN_UPLOADS=true to exercise the external scanner. The production Compose overlay runs FreshClam and mounts signatures read-only in the API container. Check the signature service health before accepting uploads. Validate with an approved scanner before enabling commercial uploads.
 
 ## Implementation boundaries
 
-- Company membership and existing read permissions still apply. Custom roles restrict workspace actions. Standard custom roles may opt into confirmed routines. Other standalone automation and administration writes remain denied. Department-only profiles restrict the team directory and document follow-ups. Directory assignments do not set visibility by themselves. Select a private scope to enforce it. Independent per-report export grants remain open.
+- Company membership and existing read permissions still apply. Custom roles restrict workspace actions. Standard custom roles may opt into confirmed routines. Other standalone automation and administration writes remain denied. Department-only profiles restrict the team directory and document follow-ups. Directory assignments do not set visibility by themselves. Select a private scope to enforce it. Collection and financial CSV permissions are independent of on-screen access.
 - PostgreSQL notifies API listeners about committed changes using an opaque company ID. Browsers receive refresh signals without record contents. A six-second clock check covers other processes. Overview refreshes when safe. Editors and other pages receive a refresh prompt. Team writes use a shared company revision. Busy companies can see unrelated stale-edit warnings. Supplier service requests have separate per-supplier revisions.
 - The team inbox covers eligible work and operational notices. Badge preferences apply to team tasks. Channel schedules remain open. Supplier threads show a refresh prompt after changes. Real identity verification, external delivery and bank integration need provider acceptance.
 - The agent panel surfaces the existing supported actions and 50 delegated jobs per page, active first. A heartbeat means a worker recently ran its loop. It does not prove each provider is available. Automatic recovery across every module, complete multilingual coverage and load testing of historical queues remain open.
@@ -67,7 +67,7 @@ In **Team centre → Roles**, choose a base role. Standard access keeps its read
 | Company | Selected collections across the current company within base-role limits |
 | Branch or warehouse | Read-only records with an exact matching branch or warehouse ID on the record. Untagged records are excluded. |
 
-Choose the collections and optional field groups. In **Hide fields for individual record types**, disable amounts for orders while allowing item prices, for example. Check with a separate account after assigning the role under **Directory**. The server filters scalar fields, line items and journal entries. IDs, dates, due dates and status may remain visible, and requisition entry includes the active item catalogue. The private desk supports requisition entry and decisions only. Approvers need quantities and amounts. Self-approval is prohibited.
+Choose the collections and optional field groups. In **Hide fields for individual record types**, disable amounts for orders while allowing item prices, for example. Check with a separate account after assigning the role under **Directory**. The server filters scalar fields, line items and journal entries. IDs, dates, due dates and status may remain visible, and requisition entry includes the active item catalogue. The private desk supports requisition entry, decisions and the narrow changes below. Approvers need quantities and amounts. Self-approval is prohibited.
 
 **Manual-only actions** allows staff to do a task manually while excluding it from the routine planner. For example, allow order creation, conversion and submission. Mark submission manual-only. The employee can confirm creation through the agent and submit manually. Select standard visibility and explicitly allow confirmed workflows to use this feature. Private views exclude workflow execution. Sensitive role changes in production require another administrator.
 
@@ -87,3 +87,21 @@ Use the assistant's append option to combine tasks. Replace example IDs with act
 | Cancel payment proposal PP-000001 because "Replacement requested" | Cancel an active proposal. This does not reverse a payment. |
 
 The examples use supported phrases. Unknown conditions can require manual entry. Confirmation is separate from approval, and queuing a message does not guarantee delivery. Record counts describe the current workspace snapshot, not historical totals.
+
+## Changes with a reason
+
+Use the change form above the document table or preview a command under **Multi-step workflows and saved routines**. Substitute the actual IDs, quantities and dates. The action must be enabled in the role. A private desk supports manual edits only. The agent uses the same checks and records the reason, actor, date and before and after values.
+
+| Instruction | Conditions |
+| --- | --- |
+| Change PR-000001 ITM-000001 quantity to 8 because "Updated forecast" | The requester owns the pending document. The line uses the base unit. |
+| Reschedule PO-000001 to 2030-05-15 because "Supplier ETA" | The order is a draft without downstream activity. |
+| Change due date for BILL-000001 to 2030-06-30 because "Revised terms" then match BILL-000001 | The bill awaits matching. This operation preserves invoice amounts. |
+
+The agent shows proposed changes before confirmation. A stale preview must be replaced. Branch and warehouse views remain read-only. Editing posted documents or changing another person's requisition is outside these permissions.
+
+## Reports and CSV exports
+
+Go to **Team centre → Roles → Reports and CSV exports**. A custom role starts without CSV grants. Enable individual collections and, for a standard finance role, choose from trial balance, ledger, ageing, reconciliation, budget, cash movements and open invoices. The report blocks cover finance, purchasing insights, inventory and traceability, UAE tax checks and cash outlook. They do not remove the underlying standard workspace records. Use private visibility to restrict those.
+
+A CSV export reads the current company and workspace version again. Private exports contain only permitted scalar columns across all visible rows in the selected collection, regardless of the search filter. Nested lines are excluded. The financial report date range is applied on the server. CSV permissions cannot prevent someone from copying information they can already read.

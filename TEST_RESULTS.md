@@ -77,3 +77,9 @@ To use the separate local browser build, run the following from the repository r
 SCOPE_REVIEW=1 API_INTERNAL_URL=http://127.0.0.1:58329 npm --prefix frontend run build
 SCOPE_REVIEW=1 .venv/bin/python scripts/check_database.py --browser --ops
 ```
+
+## Document changes and export permissions
+
+The PostgreSQL upgrade check and 766 backend tests passed. The checks include changing an unmatched bill before matching, denying subsequent edits, confirming a request and order change together, replaying confirmation safely, rejecting stale exports and separating report access from downloads. Six frontend unit checks, TypeScript, Ruff, production compilation and 25 Chrome scenarios passed. Browser coverage includes restricted quantity amendment, an authorized download, five finance CSV comparisons and an Arabic invoice preview. Tests use fictional data.
+
+The production Compose configuration validated and the backend image built locally. FreshClam downloaded the databases in a disposable container. ClamAV 1.4.6 scanned a clean sample, and the application gate accepted a clean fixture and rejected a marked fixture in a separate offline test. The updater recommended 1.4.7. Verify a patched image before production. The temporary native preview runs separately from Docker and has no local scanner. File uploads there fail closed.

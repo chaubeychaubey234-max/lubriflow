@@ -30,12 +30,28 @@ services:
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     logging: *logs
+  signature_updates:
+    build: {context: ., dockerfile: backend/Dockerfile}
+    command: ["freshclam", "--daemon", "--foreground=true"]
+    volumes:
+      - signatures:/var/lib/clamav
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging: *logs
+    healthcheck:
+      test: ["CMD-SHELL", "find /var/lib/clamav -name 'daily.c?d' -mtime -3 | grep -q . && find /var/lib/clamav -name 'main.c?d' | grep -q ."]
+      interval: 5m
+      start_interval: 15s
+      start_period: 10m
+      retries: 3
   api:
     environment:
       <<: *production
       BACKUP_STATUS_PATH: /app/var/backup-status/latest.json
     volumes:
       - backup_status:/app/var/backup-status:ro
+      - signatures:/var/lib/clamav:ro
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     logging: *logs
@@ -56,6 +72,7 @@ services:
   postgres:
     logging: *logs
 volumes:
+  signatures:
   backup_status:
   tls_data:
   tls_config:

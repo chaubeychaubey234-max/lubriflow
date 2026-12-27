@@ -28,6 +28,8 @@ function fields(e: FormEvent<HTMLFormElement>) {
     data[k] = f.getAll(k);
   for (const k of ["due", "fromDay", "untilDay"]) if (!data[k]) delete data[k];
   if (f.has("scope")) {
+    data.exports = f.getAll("exports");
+    data.blockReports = f.getAll("blockReports");
     data.manualOnly = f
       .getAll("manualOnly")
       .filter((a) => data.actions.includes(a));
@@ -759,8 +761,9 @@ export function TeamCentre({
                     Location views include only records explicitly tagged with
                     the matching ID. For private access select record types and
                     optional fields. IDs, dates and status are always shown.
-                    Only requisition entry and decisions are supported.
-                    Decisions require lines and amounts.
+                    Private views support requisition entry and decisions, own
+                    quantity corrections, draft order dates and pending bill
+                    dates. Decisions require lines and amounts.
                   </p>
                   <div className="team-rights">
                     {data.recordTypes.map((k: string) => (
@@ -843,6 +846,51 @@ export function TeamCentre({
                       </label>
                     ))}
                   </div>
+                  <details>
+                    <summary>Reports and CSV exports</summary>
+                    <p>
+                      Block selected report pages in the standard workspace.
+                      Private views already exclude these reports.
+                    </p>
+                    <div className="team-rights">
+                      {data.reportTypes.map((k: string) => (
+                        <label key={k}>
+                          <input
+                            type="checkbox"
+                            name="blockReports"
+                            value={k}
+                            defaultChecked={data.policies[
+                              edit
+                            ]?.blockReports?.includes(k)}
+                          />
+                          Block {k}
+                        </label>
+                      ))}
+                    </div>
+                    <p>
+                      Allow CSV downloads individually. Private views can export
+                      only selected record types. Financial report downloads
+                      require standard finance access.
+                    </p>
+                    <div className="team-rights">
+                      {[
+                        ...(base === "finance" ? data.reportExports : []),
+                        ...data.recordTypes,
+                      ].map((k: string) => (
+                        <label key={k}>
+                          <input
+                            type="checkbox"
+                            name="exports"
+                            value={k}
+                            defaultChecked={data.policies[
+                              edit
+                            ]?.exports?.includes(k)}
+                          />
+                          Export {k}
+                        </label>
+                      ))}
+                    </div>
+                  </details>
                   <details>
                     <summary>Manual-only actions</summary>
                     <p>

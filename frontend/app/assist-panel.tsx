@@ -403,7 +403,7 @@ export default function AssistPanel({
     if (!request) return;
     if (
       workflowAllowed &&
-      /(?:;|؛| then | ثم |^queue |^convert sales |^release (?:production|reservation)|^close rfq |^cancel payment proposal |^حوّل |^أطلق |^حرر |^أغلق |^ألغ |^جهز (?:تذكيرات|دعوات|رسائل)|^match bill-|^submit po-|^draft (?:po|rfq) for pr-)/i.test(
+      /(?:;|؛| then | ثم |^reschedule |^move (?:po|bill)-|^change due date |^(?:set|change) pr-|^عدّل |^غيّر موعد |^queue |^convert sales |^release (?:production|reservation)|^close rfq |^cancel payment proposal |^حوّل |^أطلق |^حرر |^أغلق |^ألغ |^جهز (?:تذكيرات|دعوات|رسائل)|^match bill-|^submit po-|^draft (?:po|rfq) for pr-)/i.test(
         request,
       )
     ) {
@@ -1390,6 +1390,12 @@ export default function AssistPanel({
                           "اجمع حتى ثماني خطوات باستخدام ثم. راجع حتى ٢٥ تغييرًا بتأكيد واحد.",
                         )}
                       </p>
+                      <p>
+                        {text(
+                          'Examples with your document IDs · Reschedule PO-000001 to 2030-05-15 because "Vendor ETA" · Change PR-000001 ITM-000001 quantity to 8 because "Updated demand"',
+                          'غيّر موعد PO-000001 إلى 2030-05-15 بسبب "تحديث الموعد"',
+                        )}
+                      </p>
                       <label>
                         <input
                           type="checkbox"
@@ -2248,6 +2254,11 @@ export default function AssistPanel({
                             }{" "}
                             {r.total ?? r.amount} {r.currency}
                           </p>
+                          {r.before != null && (
+                            <p>
+                              {step.data.item} · {r.before} → {r.after}
+                            </p>
+                          )}
                           {step.data.reason && <p>{step.data.reason}</p>}
                           {r.customer && <p>{r.customer}</p>}
                           {(r.item || r.output) && (

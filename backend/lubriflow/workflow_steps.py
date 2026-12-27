@@ -18,6 +18,9 @@ def apply_step(state, action, data, identity):
     count = len(state["orders"])
     result = act(state, action, deepcopy(data), identity)
     records = [result]
+    if action in {"adjustRequest", "changeBillDue", "reschedulePO"}:
+        change = result["changeLog"][-1]
+        records = [dict(result, before=change["before"], after=change["after"])]
     if action == "submit":
         records = [dict(result, total=totals(result)["total"])]
     if action == "accountingVoucher":
@@ -69,6 +72,8 @@ def apply_step(state, action, data, identity):
                 "item",
                 "remaining",
                 "cancellationReason",
+                "before",
+                "after",
             )
             if key in row
         }
