@@ -30,6 +30,10 @@ export default function FieldEditor({
   const rules: Row[] = actor.editFields || [];
   const groups = Array.from(new Set(rules.map((r) => r.group as string)));
   const arabicGroups: Record<string, string> = {
+    bins: "مواقع التخزين",
+    prices: "اتفاقيات الأسعار",
+    costCentres: "مراكز التكلفة",
+    quotes: "عروض الموردين",
     orders: "أوامر الشراء",
     items: "الأصناف",
     suppliers: "الموردون",

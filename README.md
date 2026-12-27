@@ -9,6 +9,7 @@ LubriFlow connects purchasing, receiving, inventory and accounting for UAE tradi
 | I want to… | Start here |
 | --- | --- |
 | Configure purchasing access and run a saved workflow | [Team and agent guide](TEAM_OPERATIONS.md) |
+| Check editable fields, roles and automation eligibility | [Edit permissions](EDIT_MATRIX.md) |
 | Inspect the product one section at a time | [Walkthrough and expected results](handbook/REVIEW.md) |
 | Trace a transaction through the code | [Architecture and module responsibilities](handbook/ARCHITECTURE.md) |
 | Locate a particular file | [Source index](handbook/FILES.md) |

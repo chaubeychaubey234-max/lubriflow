@@ -120,3 +120,27 @@ Examples for the workflow box, using sample IDs that must exist in the active co
 - `Change order quantity on PO-000001 item ITM-000001 to 3 because "Revised demand"` requires a manual draft and an unambiguous line.
 
 Use **Correction requests** for a protected or posted record. Select a visible record with an ID and describe the issue without including secrets. The requester can withdraw an open ticket. A different administrator can record the resolution or decline with an explanation. Use the original accounting, inventory or purchasing workflow for credit notes, reversals, adjustments or replacement documents. Closing the ticket leaves the transaction untouched. Refresh requests to see new decisions.
+
+## Conversational edits and personal routines
+
+Open the assistant, describe the task and press Enter. Review the affected IDs, amounts, dates and values before confirming. If a single field change lacks a reason, the search box asks for one. Use the exact item name, SKU or internal ID. Put names containing punctuation or command words in double quotes. Use IDs in private views.
+
+| Example | What to expect |
+|---|---|
+| We need 4 Cartons and 2 Labels | One pending requisition, if both names uniquely identify active items. |
+| Could you please change the category of ITM-000001 to Packaging because audit then change its item lead time to 9 days because new terms? | Two field previews for the same item. One confirmation applies both. |
+| Change the delivery date of PO-000001 to tomorrow because traffic | A draft order date in Dubai local time. Inspect the absolute date in the preview. |
+| Convert PR-000001 into a purchase order then send it for approval | Only orders generated from the named approved request proceed to submission. Approval is separate. |
+| نحتاج ٣ صناديق و٢ ملصقات | Request three boxes and two labels using matching Arabic catalogue names. |
+
+This interpreter supports bounded English and Arabic instructions. It does not infer arbitrary conditions or resolve pronouns across separate messages. Split complex requests into explicit steps. Recheck all targets and constraints in the preview. No external language service is required for these examples.
+
+Under **Multi-step workflows and saved routines**, use **Edit routine** to change a personal routine's name or instructions. Saving a revision pauses daily checks and clears the prior eligibility count. Preview the new version before enabling checks again. Daily checks simulate eligibility only. A stale edit is rejected.
+
+## Editing protected records
+
+The correction dialog has two entry types. A **Personal note** is visible only to its author in the dialog. It is stored on the company server and should never contain secrets. A **Request administrator review** entry is shared with administrators. Open requests can be revised or withdrawn by their author. Reviewers can inspect earlier versions. Refresh after a conflicting edit. Each entry supports up to 50 revisions.
+
+Access requires the requestCorrection grant, a visible collection and a visible string record ID. Posted journals, payment history, audit entries and immutable BOM versions remain intact. Notes and correction requests do not perform a reversal or change a balance.
+
+Run `python scripts/edit_matrix.py --check` to verify that the [permission matrix](EDIT_MATRIX.md) reflects the current field registry.

@@ -4,7 +4,8 @@ import re
 from .domain import quantity, require
 
 _LINE = re.compile(
-    r'([0-9]{1,10}(?:\.[0-9]{1,6})?)\s+(?:(?:units? of|وحدة من)\s+)?("[^"]{1,150}"|ITM-\d{6,12})', re.I
+    r'([0-9]{1,10}(?:\.[0-9]{1,6})?)\s+(?:(?:units? of|وحدة من)\s+)?("[^"]{1,150}"|[^",،;]{1,150}?(?=$|, |، | and (?=\d)| و ?(?=\d)))',
+    re.I,
 )
 
 
@@ -24,11 +25,16 @@ def parse_request(phrase):
             found and len(result) < 25,
             'Use a positive quantity followed by an item ID or quoted name. Example: Request 20 "Cartons".',
         )
+        if not found[2].startswith('"'):
+            require(
+                not re.search(r"\b(?:under|except|unless|only|if|below|above|then)\b", found[2], re.I),
+                "Use an exact item name without conditions.",
+            )
         result.append((quantity(found[1]), found[2].strip('"')))
         rest = rest[found.end() :]
         if not rest:
             break
-        delimiter = re.match(r"(?:, |، | and | و )", rest, re.I)
+        delimiter = re.match(r"(?:, |، | and | و ?)", rest, re.I)
         require(
             delimiter and len(rest) > delimiter.end(), "Only explicit item and quantity pairs are supported."
         )

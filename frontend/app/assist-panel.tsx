@@ -338,6 +338,7 @@ export default function AssistPanel({
     try {
       const rows = await api("/assist/recipes", {
         schedule: r.id,
+        version: r.version || 0,
         daily: !r.daily,
       });
       setSavedRoutines(rows as Row[]);
@@ -347,7 +348,53 @@ export default function AssistPanel({
       working(false);
     }
   }
-  async function changeRoutine(remove?: string) {
+  async function reviseRoutine(r: Row) {
+    if (busy) return;
+    const name = prompt(text("Routine name", "اسم الإجراء"), r.name)?.trim();
+    if (!name) return;
+    const instruction = prompt(
+      text(
+        "Edit the instructions. Saving pauses daily checks.",
+        "عدّل التعليمات. يوقف الحفظ الفحص اليومي.",
+      ),
+      r.instruction,
+    )?.trim();
+    if (
+      !instruction ||
+      !confirm(
+        text(
+          "Save these instructions and pause daily checks?",
+          "حفظ التعليمات وإيقاف الفحص اليومي؟",
+        ) +
+          "\n" +
+          instruction,
+      )
+    )
+      return;
+    working(true);
+    try {
+      const result = await api("/assist/recipes", {
+        replace: r.id,
+        version: r.version || 0,
+        name,
+        instruction,
+      });
+      reset();
+      setSavedRoutines(result as Row[]);
+      setQuery(instruction);
+      notify(
+        text(
+          "Saved. Preview before confirming.",
+          "تم الحفظ. راجع قبل التأكيد.",
+        ),
+      );
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      working(false);
+    }
+  }
+  async function changeRoutine(remove?: string, version = 0) {
     if (busy) return;
     const name = remove ? "" : prompt(text("Name this routine", "اسم الإجراء"));
     if (
@@ -360,7 +407,7 @@ export default function AssistPanel({
     try {
       const rows = await api(
         "/assist/recipes",
-        remove ? { remove } : { name, instruction: query.trim() },
+        remove ? { remove, version } : { name, instruction: query.trim() },
       );
       setSavedRoutines(rows as Row[]);
       notify(text("Personal routines updated.", "تم تحديث الإجراءات الشخصية."));
@@ -399,11 +446,36 @@ export default function AssistPanel({
   }
   async function submitSearch() {
     if (busy) return;
-    const request = query.trim();
+    let request = query.trim();
     if (!request) return;
     if (
       workflowAllowed &&
-      /(?:;|؛| then | ثم |^(?:set|update|change) .+ (?:to|إلى) .+ (?:because|بسبب) |^(?:please |can you |could you )?(?:request |requisition |raise a purchase request |create a requisition |اطلب |أنشئ طلب شراء )|^reschedule |^move (?:po|bill)-|^change due date |^(?:set|change) pr-|^عدّل |^غيّر موعد |^queue |^convert sales |^release (?:production|reservation)|^close rfq |^cancel payment proposal |^حوّل |^أطلق |^حرر |^أغلق |^ألغ |^جهز (?:تذكيرات|دعوات|رسائل)|^match bill-|^submit po-|^draft (?:po|rfq) for pr-)/i.test(
+      /^(?:(?:please|can you|could you|would you|kindly|من فضلك|لو سمحت) )*(?:change|set|update|adjust|modify|عدّل|غيّر|عدل|غير) .+ (?:to|إلى|الى) .+/i.test(
+        request,
+      ) &&
+      !/;|؛| then | ثم | and | (?:because|since|reason|بسبب) /i.test(request)
+    ) {
+      const reason = prompt(
+        text("What is the reason for this change?", "ما سبب هذا التعديل؟"),
+      )?.trim();
+      if (!reason) return;
+      if (reason.includes('"') || reason.length < 2 || reason.length > 180) {
+        notify(
+          text(
+            "Use 2–180 characters without quotation marks.",
+            "استخدم من حرفين إلى ١٨٠ حرفًا دون علامات اقتباس.",
+          ),
+        );
+        return;
+      }
+      request += ' because "' + reason + '"';
+      setQuery(request);
+      await previewWorkflow(request);
+      return;
+    }
+    if (
+      workflowAllowed &&
+      /(?:;|؛| then | ثم |^(?:please |kindly |could you |would you |can you |من فضلك |لو سمحت )*(?:i need |we need |i want you to |i would like to request |request |اطلب |أنشئ طلب شراء |(?:match|check) (?:bill|invoice) bill-|(?:send|submit) po-|(?:create|draft|make|prepare|raise) (?:a |an )?(?:rfq|po|purchase order) (?:for|from) pr-|أحتاج |نحتاج |غير |عدل |adjust |modify |(?:raise|prepare|make|draft|create) (?:a )?(?:pr|purchase requisition|purchase request|requisition) (?:for|with) |(?:set|change|update) .+ (?:because|since|reason) |(?:convert|turn) pr-)|^(?:set|update|change) .+ (?:to|إلى) .+ (?:because|بسبب) |^(?:please |can you |could you )?(?:request |requisition |raise a purchase request |create a requisition |اطلب |أنشئ طلب شراء )|^reschedule |^move (?:po|bill)-|^change due date |^(?:set|change) pr-|^عدّل |^غيّر موعد |^queue |^convert sales |^release (?:production|reservation)|^close rfq |^cancel payment proposal |^حوّل |^أطلق |^حرر |^أغلق |^ألغ |^جهز (?:تذكيرات|دعوات|رسائل)|^match bill-|^submit po-|^draft (?:po|rfq) for pr-)/i.test(
         request,
       )
     ) {
@@ -1354,7 +1426,7 @@ export default function AssistPanel({
                     <Search size={17} />
                     <input
                       disabled={busy}
-                      maxLength={500}
+                      maxLength={800}
                       aria-label={text("Describe a task", "اكتب طلبك")}
                       placeholder={text(
                         "Ask a question, find a record or describe a task…",
@@ -1392,8 +1464,8 @@ export default function AssistPanel({
                       </p>
                       <p>
                         {text(
-                          'Set item category on ITM-000001 to "Packaging" because "Catalogue review" · Reschedule PO-000001 to 2030-05-15 because "Vendor ETA" · Change PR-000001 ITM-000001 quantity to 8 because "Updated demand"',
-                          'غيّر موعد PO-000001 إلى 2030-05-15 بسبب "تحديث الموعد"',
+                          "Try “We need 4 Cartons and 2 Labels” or “Change the category of Cartons to Packaging because audit then set its item lead time to 5 days because new terms”. Use your exact item names or IDs.",
+                          "جرّب «نحتاج ٤ صناديق و٢ ملصقات» أو «غير فئة الصنف ITM-000001 إلى تغليف بسبب المراجعة».",
                         )}
                       </p>
                       <label>
@@ -1598,6 +1670,12 @@ export default function AssistPanel({
                           {r.instruction}{" "}
                           <button
                             disabled={busy}
+                            onClick={() => reviseRoutine(r)}
+                          >
+                            {text("Edit routine", "تعديل الإجراء")}
+                          </button>
+                          <button
+                            disabled={busy}
                             onClick={() => scheduleRoutine(r)}
                           >
                             {r.daily
@@ -1616,7 +1694,7 @@ export default function AssistPanel({
                           )}
                           <button
                             disabled={busy}
-                            onClick={() => changeRoutine(r.id)}
+                            onClick={() => changeRoutine(r.id, r.version || 0)}
                           >
                             {text("Remove", "حذف")}
                           </button>

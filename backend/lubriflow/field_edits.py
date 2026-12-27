@@ -21,6 +21,143 @@ class Rule:
 
 
 RULES = {
+    "supplierAddress": Rule(
+        "suppliers", "address", "supplier address", "buyer", "logistics", "", "text", manual=True
+    ),
+    "supplierTerms": Rule(
+        "suppliers", "terms", "supplier terms", "buyer", "purchasingTerms", "", "text", manual=True
+    ),
+    "supplierCreditDays": Rule(
+        "suppliers", "creditDays", "supplier credit days", "buyer", "purchasingTerms", "", "days", manual=True
+    ),
+    "itemGrade": Rule("items", "grade", "item grade", "buyer", "grade", "", "text"),
+    "itemSku": Rule("items", "sku", "item sku", "buyer", "identity", "", "unique", manual=True),
+    "itemTitle": Rule("items", "name", "item name", "buyer", "identity", "", "unique", manual=True),
+    "requestDepartment": Rule(
+        "requisitions",
+        "department",
+        "request department",
+        "requester buyer",
+        "department",
+        "Pending",
+        "text",
+        owner="createdBy",
+    ),
+    "quoteLead": Rule(
+        "quotes",
+        "leadDays",
+        "quoted lead days",
+        "buyer",
+        "planning",
+        "Received",
+        "days",
+        owner="createdBy",
+        manual=True,
+    ),
+    "quoteExpiry": Rule(
+        "quotes",
+        "valid",
+        "supplier quote expiry",
+        "buyer",
+        "quoteValidity",
+        "Received",
+        "date",
+        owner="createdBy",
+        manual=True,
+    ),
+    "quotePaymentDays": Rule(
+        "quotes",
+        "paymentDays",
+        "quoted payment days",
+        "buyer",
+        "purchasingTerms",
+        "Received",
+        "days",
+        owner="createdBy",
+        manual=True,
+    ),
+    "quoteNote": Rule(
+        "quotes", "note", "supplier quote note", "buyer", "notes", "Received", "text", owner="createdBy"
+    ),
+    "draftContact": Rule(
+        "orders", "contact", "order contact", "buyer", "contactDetails", "Draft", "text", manual=True
+    ),
+    "draftDeliveryAddress": Rule(
+        "orders",
+        "deliveryAddress",
+        "order delivery address",
+        "buyer",
+        "orderAddresses",
+        "Draft",
+        "text",
+        manual=True,
+    ),
+    "draftBillingAddress": Rule(
+        "orders",
+        "billingAddress",
+        "order billing address",
+        "buyer",
+        "orderAddresses",
+        "Draft",
+        "text",
+        manual=True,
+    ),
+    "draftPaymentDays": Rule(
+        "orders",
+        "paymentDays",
+        "order payment days",
+        "buyer",
+        "purchasingTerms",
+        "Draft",
+        "days",
+        manual=True,
+    ),
+    "draftPaymentTerms": Rule(
+        "orders",
+        "paymentTerms",
+        "order payment terms",
+        "buyer",
+        "purchasingTerms",
+        "Draft",
+        "text",
+        manual=True,
+    ),
+    "draftOrderDue": Rule("orders", "due", "order due date", "buyer", "dates", "Draft", "date"),
+    "draftOrderDescription": Rule(
+        "orders", "description", "order line description", "buyer", "lines", "Draft", "lineText"
+    ),
+    "salesQuoteDue": Rule("salesQuotes", "due", "sales quote due date", "sales", "dates", "Open", "date"),
+    "salesQuoteDescription": Rule(
+        "salesQuotes", "description", "sales quote line description", "sales", "lines", "Open", "lineText"
+    ),
+    "salesOrderPrice": Rule(
+        "salesOrders", "price", "sales order price", "sales", "lines", "Open", "linePrice", manual=True
+    ),
+    "salesOrderDescription": Rule(
+        "salesOrders", "description", "sales line description", "sales", "lines", "Open", "lineText"
+    ),
+    "customerAddress": Rule(
+        "customers", "address", "customer address", "sales", "logistics", "", "text", manual=True
+    ),
+    "customerDays": Rule(
+        "customers",
+        "creditDays",
+        "customer credit days",
+        "finance",
+        "purchasingTerms",
+        "",
+        "days",
+        manual=True,
+    ),
+    "warehouseTitle": Rule("warehouses", "name", "warehouse name", "", "identity", "", "unique", manual=True),
+    "binTitle": Rule("bins", "name", "bin name", "", "identity", "", "unique", manual=True),
+    "binAddress": Rule("bins", "address", "bin address", "stores", "logistics", "", "text"),
+    "branchTitle": Rule("branches", "name", "branch name", "", "identity", "", "unique", manual=True),
+    "centreTitle": Rule("costCentres", "name", "cost centre name", "", "identity", "", "unique", manual=True),
+    "centreAddress": Rule("costCentres", "address", "cost centre address", "", "logistics", "", "text"),
+    "priceReference": Rule(
+        "prices", "reference", "price agreement reference", "buyer", "references", "", "text", manual=True
+    ),
     "draftOrderQuantity": Rule("orders", "qty", "order quantity", "buyer", "lines", "Draft", "lineQty"),
     "draftOrderPrice": Rule("orders", "price", "order price", "buyer", "lines", "Draft", "linePrice"),
     "salesQuoteQuantity": Rule("salesQuotes", "qty", "quote quantity", "sales", "lines", "Open", "lineQty"),
@@ -106,6 +243,37 @@ RULES = {
     "budgetMemo": Rule("financeBudgets", "reviewMemo", "budget memo", "finance", "notes"),
 }
 ARABIC = {
+    "supplierAddress": "عنوان المورد",
+    "supplierTerms": "شروط المورد",
+    "supplierCreditDays": "أيام ائتمان المورد",
+    "itemGrade": "درجة الصنف",
+    "itemSku": "رمز الصنف",
+    "itemTitle": "اسم الصنف",
+    "requestDepartment": "قسم الطلب",
+    "quoteLead": "مدة التوريد المعروضة",
+    "quoteExpiry": "صلاحية عرض المورد",
+    "quotePaymentDays": "مدة سداد العرض",
+    "quoteNote": "ملاحظة عرض المورد",
+    "draftContact": "جهة اتصال الطلب",
+    "draftDeliveryAddress": "عنوان تسليم الطلب",
+    "draftBillingAddress": "عنوان فوترة الطلب",
+    "draftPaymentDays": "مهلة سداد الطلب",
+    "draftPaymentTerms": "شروط سداد الطلب",
+    "draftOrderDue": "تاريخ استحقاق الطلب",
+    "draftOrderDescription": "وصف بند الطلب",
+    "salesQuoteDue": "موعد عرض البيع",
+    "salesQuoteDescription": "وصف بند عرض البيع",
+    "salesOrderPrice": "سعر أمر البيع",
+    "salesOrderDescription": "وصف بند البيع",
+    "customerAddress": "عنوان العميل",
+    "customerDays": "أيام ائتمان العميل",
+    "warehouseTitle": "اسم المستودع",
+    "binTitle": "اسم موقع التخزين",
+    "binAddress": "عنوان موقع التخزين",
+    "branchTitle": "اسم الفرع",
+    "centreTitle": "اسم مركز التكلفة",
+    "centreAddress": "عنوان مركز التكلفة",
+    "priceReference": "مرجع اتفاقية السعر",
     "draftOrderQuantity": "كمية أمر الشراء",
     "draftOrderPrice": "سعر أمر الشراء",
     "salesQuoteQuantity": "كمية عرض البيع",
@@ -176,7 +344,7 @@ def catalog(user):
 def parse_edit(phrase):
     # All qualifiers must be recognized. Values are quoted when generated by the form.
     line = re.fullmatch(
-        r'(?:set|change|update|عدّل|غيّر) (.+?) (?:on |for |لـ)?([a-z]+-[0-9]{6,12}) (?:item |الصنف )?(ITM-[0-9]{6,12}) (?:to|إلى) ("[0-9.]+"|[0-9.]+) (?:because|بسبب) "([^"]{2,180})"',
+        r'(?:set|change|update|عدّل|غيّر) (.+?) (?:on |for |لـ)?([a-z]+-[0-9]{6,12}) (?:item |الصنف )?(ITM-[0-9]{6,12}) (?:to|إلى) ("[^"]+"|[0-9.]+) (?:because|بسبب) "([^"]{2,180})"',
         phrase,
         re.I,
     )
@@ -255,9 +423,24 @@ def update(state, action, data, actor):
                 from .domain import RuleError
 
                 raise RuleError(str(error)) from None
-        else:
+        elif spec.kind == "lineQty":
             require(re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,6})?", value), "Check the line quantity.")
             value = quantity(value)
+    if spec.kind == "unique":
+        require(
+            not any(
+                other["id"] != row["id"] and str(other.get(spec.field, "")).casefold() == value.casefold()
+                for other in state[spec.group]
+            ),
+            "This name or code is already in use.",
+        )
+    if spec.group == "quotes":
+        require(
+            not any(o.get("quote") == row["id"] or o.get("source") == row["id"] for o in state["orders"]),
+            "Quotation already used.",
+        )
+    if action in {"draftPaymentTerms", "draftPaymentDays"}:
+        require(row.get("source") == "Manual", "Use the original approved payment terms.")
     old = target.get(spec.field, "")
     if spec.kind == "date":
         value = valid_date(value)

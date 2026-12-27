@@ -91,3 +91,9 @@ The disposable PostgreSQL run preserved an existing tenant through upgrade and p
 The local Chrome run logged 28 PASS checkpoints, including correction submission and withdrawal, confirmed edits, a private note change, role controls and financial workflows. The final backend changes narrowed line selection and enabled location-scoped correction requests. The browser run used an administrator for corrections. Location-scoped corrections were verified through the API.
 
 On a temporary public preview, Chrome signed in with five synthetic accounts (buyer, administrator, reviewer, finance and supplier). The administrator previewed a requisition without executing it. Live external delivery, payment release, scanner integration, exhaustive role combinations and real-company acceptance were outside this run.
+
+## Conversational editing and revisions
+
+On the updated branch, 781 backend tests passed on a disposable PostgreSQL cluster with the upgrade preservation check. A test left a scheduled routine enabled, interfering with a later worker test. After adding cleanup, the full suite passed. One parser test loops over the 50 workflow fields in both languages. It checks recognition, not 100 completed business transactions.
+
+The production frontend build, type check, six Node tests, Ruff and 30 Chrome checkpoints passed. Chrome verified personal note creation and editing, correction revisions, a conversational two-field preview and persistence after confirmation. The temporary public preview returned successful logins for five demo roles and a successful administrator workflow preview. That public check did not commit an edit. No external model, real payment, live message delivery or production deployment was validated.

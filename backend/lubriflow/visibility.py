@@ -22,11 +22,16 @@ GROUPS = {
     "stock": "item qty remaining stock counted expected lot serial expiry output outputQty",
     "planning": "reorder target leadDays packSize minOrder",
     "catalogue": "category specification",
+    "department": "department",
+    "grade": "grade",
+    "orderAddresses": "billingAddress deliveryAddress",
+    "quoteValidity": "valid",
+    "purchasingTerms": "paymentTerms paymentDays terms creditDays",
     "logistics": "address destination deliveryTerms dispatchThrough",
     "contactDetails": "phone contact",
     "dates": "validFrom validUntil scheduledFor",
 }
-FIELDS = set(GROUPS) | {"lines", "entries"}
+FIELDS = set(GROUPS) | {"lines", "entries", "lineDescriptions"}
 
 
 WRITES = set(RULES) | set(CHANGES) | {"requestCorrection", "requisition", "approvePR", "rejectPR"}
@@ -88,6 +93,11 @@ def validate(b):
                     and spec.visibility in set(b.fields) - set(b.hidden.get(spec.group, [])),
                     f"Enable {spec.group} and {spec.visibility} for {action}.",
                 )
+                if spec.kind == "lineText":
+                    require(
+                        "lineDescriptions" in set(b.fields) - set(b.hidden.get(spec.group, [])),
+                        "Choose line descriptions for text edits.",
+                    )
                 if spec.kind.startswith("line"):
                     require(
                         "amounts" in set(b.fields) - set(b.hidden.get(spec.group, [])),
@@ -187,6 +197,8 @@ def project(db, user, state):
             record = scalar(row, keys)
             if "lines" in fields:
                 cols = {"item", "qty", "unit"}
+                if "lineDescriptions" in fields:
+                    cols.add("description")
                 if "amounts" in fields:
                     cols.update({"price", "discount", "amount", "tax"})
                 record["lines"] = [
@@ -222,6 +234,9 @@ def command_data(db, user, state, action, data):
         if (
             spec.group not in user.access["modules"]
             or spec.visibility not in selected_fields(user.access, spec.group)
+            or (
+                spec.kind == "lineText" and "lineDescriptions" not in selected_fields(user.access, spec.group)
+            )
             or (spec.kind.startswith("line") and "amounts" not in selected_fields(user.access, spec.group))
             or not any(row["id"] == data.get("id") and within(row) for row in state[spec.group])
         ):

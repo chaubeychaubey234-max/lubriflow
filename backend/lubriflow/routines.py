@@ -9,6 +9,7 @@ from .domain import allowed, require, today
 from .models import TeamEntry, uid
 from .workflow_steps import effect_digest
 from .field_edits import RULES, FINANCE, parse_edit
+from .conversation import clauses, normalize_task, conversational_edit, identify
 from .request_intent import parse_request, resolve
 
 # Full matches only. Never discard a qualifier or broaden an unknown reference.
@@ -88,18 +89,15 @@ class Recipe(BaseModel):
     name: str = Field(default="", max_length=70)
     schedule: str = Field(default="", max_length=36)
     daily: bool = False
+    replace: str = Field(default="", max_length=36)
+    version: int = Field(default=0, ge=0)
     remove: str = Field(default="", max_length=36)
 
 
 def parse(raw):
-    text = " ".join(unicodedata.normalize("NFKC", raw).strip(" .؟!").split()).translate(
-        str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
-    )
-    text = re.sub(r"^(?:please |can you |could you |من فضلك )", "", text, flags=re.I)
-    parts = re.split(r"\s*(?:;|؛|,? then | and then | ثم |، ثم )\s*", text, flags=re.I)
-    require(1 <= len(parts) <= 8, "Use one to eight instructions.")
     steps = []
-    for original in parts:
+    for part in clauses(raw):
+        original = normalize_task(part)
         phrase = original.lower()
         request = parse_request(original)
         if request:
@@ -109,7 +107,7 @@ def parse(raw):
             )
             steps.append(request)
             continue
-        field_edit = parse_edit(original)
+        field_edit = parse_edit(original) or conversational_edit(original, steps[-1] if steps else None)
         if field_edit:
             require(
                 not any(
@@ -224,6 +222,7 @@ def scoped_plan(db, user, state, body):
             if key != "amend" or action not in RULES:
                 raise HTTPException(403, "Private workflows support permitted field changes only.")
             ensure(routine_actor(user), action)
+            require(not ref.startswith("@"), "Private views require record IDs.")
             command_data(db, user, state, action, dict(data, id=ref))
     return plan(state, routine_actor(user), body, user.rights)
 
@@ -248,11 +247,17 @@ def plan(state, identity, body, rights):
             "match",
         }:
             require("finance" not in paused, "Finance automation is paused.")
+    touched = set()
     for index, (key, action, ref, supplier) in enumerate(parsed, 1):
         if key == "requested":
             options = [(action, resolve(state, supplier))]
             supplier = ""
         elif key == "amend":
+            if action in RULES:
+                ref = identify(state, action, ref)
+                target = (action, ref, supplier.get("item"))
+                require(target not in touched, "Choose one change per field and record.")
+                touched.add(target)
             options = [(action, dict(supplier, id=ref))]
             supplier = ""
         elif key == "direct":
@@ -351,9 +356,40 @@ def recipes(db, user):
 
 def save_recipe(db, user, body):
 
-    if body.remove or body.schedule:
+    require(
+        sum(bool(k) for k in (body.remove, body.schedule, body.replace)) <= 1, "Choose one routine action."
+    )
+    if body.replace:
+        row = db.get(TeamEntry, (user.tenant_id, "recipe", body.replace))
+        require(row and row.data["owner"] == user.id, "Routine unavailable.")
+        require(
+            body.version == row.data.get("version", 0), "Routine changed. Reload the routine before editing."
+        )
+        require(
+            body.name
+            and body.instruction
+            and not any(
+                r["id"] != body.replace and r["name"].casefold() == body.name.casefold()
+                for r in recipes(db, user)
+            ),
+            "Choose a unique name and enter instructions.",
+        )
+        for _, op, _, _ in parse(body.instruction):
+            ensure(routine_actor(user), op)
+        row.data = dict(
+            owner=user.id,
+            name=body.name,
+            instruction=body.instruction,
+            daily=False,
+            checked="",
+            eligible=0,
+            outcome="Manual",
+            version=body.version + 1,
+        )
+    elif body.remove or body.schedule:
         row = db.get(TeamEntry, (user.tenant_id, "recipe", body.remove or body.schedule))
         require(row and row.data["owner"] == user.id, "Routine unavailable.")
+        require(body.version == row.data.get("version", 0), "Routine changed. Reload before continuing.")
         if body.remove:
             db.delete(row)
         else:

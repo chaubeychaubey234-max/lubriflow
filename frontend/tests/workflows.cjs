@@ -35,6 +35,12 @@ const { chromium } = require("playwright-core"),
       .getByLabel("Reason or resolution")
       .fill("Check item classification");
     await requests.getByRole("button", { name: "Submit request" }).click();
+    await requests.getByRole("button", { name: "Save revision" }).click();
+    await requests
+      .getByLabel("Reason or resolution")
+      .fill("Please verify catalogue category");
+    await requests.getByRole("button", { name: "Save revision" }).click();
+    await requests.getByText(/Prior versions/).waitFor();
     await requests
       .getByRole("button", { name: "Withdraw", exact: true })
       .click();
@@ -45,6 +51,19 @@ const { chromium } = require("playwright-core"),
       .getByRole("button", { name: "Withdraw", exact: true })
       .click();
     await requests.getByText("No changes required").waitFor();
+    await requests.getByLabel("Entry type").selectOption("Note");
+    await requests.getByLabel("Record to review").selectOption({ index: 1 });
+    await requests
+      .getByLabel("Reason or resolution")
+      .fill("Personal follow-up");
+    await requests.getByRole("button", { name: "Save personal note" }).click();
+    await requests.getByRole("button", { name: "Edit personal note" }).click();
+    await requests
+      .getByLabel("Reason or resolution")
+      .fill("Updated personal follow-up");
+    await requests.getByRole("button", { name: "Save personal note" }).click();
+    await requests.getByText(/Updated personal follow-up/).waitFor();
+    console.log("PASS versioned personal record note");
     await requests.getByRole("button", { name: "Close", exact: true }).click();
     console.log("PASS correction request and withdrawal history");
     await p.getByRole("button", { name: "Edit records" }).click();
@@ -83,6 +102,26 @@ const { chromium } = require("playwright-core"),
     );
     await p.locator(".lf-trigger").first().click();
     const search = p.getByLabel("Describe a task");
+    await search.fill(
+      "Could you please change the category of " +
+        saved.id +
+        " to Office because audit then change its item lead time to 12 days because new lead time?",
+    );
+    await search.press("Enter");
+    await p.getByText(/Confirm the entire sequence/).waitFor();
+    await p.locator(".lf-confirm").click();
+    await p
+      .getByText(/Completed actions/)
+      .first()
+      .waitFor();
+    const updated = await p.evaluate(
+      async () => (await (await fetch("/api/workspace")).json()).state.items[0],
+    );
+    assert.equal(updated.category, "Office");
+    assert.equal(updated.leadDays, 12);
+    console.log("PASS conversational English follow-up and persisted edits");
+    await p.keyboard.press("Escape");
+    await p.locator(".lf-trigger").first().click();
     await search.fill("Draft purchase orders then submit them for approval");
     await p.getByText(/Multi-step workflows and saved routines/).click();
     p.once("dialog", (dialog) => dialog.accept("Daily order run"));

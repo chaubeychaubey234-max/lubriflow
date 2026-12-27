@@ -247,3 +247,137 @@ def test_arabic_request(client):
     assert preview.is_success, preview.text
     assert confirm(client, preview.json()).is_success
     assert client.get("/api/workspace").json()["state"]["requisitions"][0]["lines"][0]["qty"] == 3
+
+
+def test_conversation(client):
+    supplier, item, po = setup_order(client)
+    phrase = "Could you please change the category of Test item to Packaging because stock audit and set its item lead time to 9 days because delivery delays?"
+    r = workflow(client, phrase)
+    assert r.is_success, r.text
+    assert [x["data"]["id"] for x in r.json()["steps"]] == [item, item]
+    assert confirm(client, r.json()).is_success
+    state = client.get("/api/workspace").json()["state"]
+    assert state["items"][0]["leadDays"] == 9 and state["items"][0]["category"] == "Packaging"
+    for sentence in [
+        "We need 5 Test item",
+        "لو سمحت نحتاج ٣ Test item",
+        f"Change the delivery date of {po} to tomorrow because traffic",
+        f"غير فئة الصنف {item} إلى مواد بسبب التصنيف",
+    ]:
+        result = workflow(client, sentence)
+        assert result.is_success, result.text
+    assert workflow(client, "Set its category to Unknown because review").status_code == 400
+    assert workflow(client, phrase + " then approve it").status_code == 400
+    duplicate = mutation(
+        client, "item", dict(name="Test item", unit="kg", supplier=supplier, price=2, target=10)
+    )
+    if duplicate.is_success:
+        assert workflow(client, phrase).status_code == 400
+        assert workflow(client, "We need 2 Test item").status_code == 400
+
+
+def test_extra_edit_controls(client):
+    supplier, item, po = setup_order(client)
+    assert (
+        workflow(
+            client, f'Change supplier address on {supplier} to "New office" because "Relocation"'
+        ).status_code
+        == 403
+    )
+    assert mutation(
+        client, "supplierAddress", dict(id=supplier, value="New office", reason="Relocation")
+    ).is_success
+    r = workflow(
+        client,
+        f'Set order line description on {po} item {item} to "Case and then label" because "Packaging update"',
+    )
+    assert r.is_success, r.text
+    assert confirm(client, r.json()).is_success
+    doc = client.get("/api/workspace").json()["state"]["orders"][0]
+    assert doc["lines"][0]["description"] == "Case and then label"
+    assert mutation(client, "submit", dict(id=po)).is_success
+    assert (
+        mutation(
+            client, "draftDeliveryAddress", dict(id=po, value="New office", reason="Relocation")
+        ).status_code
+        == 400
+    )
+
+
+def test_ticket_revision(client):
+    _, item, _ = setup_order(client)
+    url = "/api/corrections"
+    body = dict(
+        collection="items",
+        target=item,
+        revision=client.get("/api/workspace").json()["revision"],
+        action="Request",
+        note="Original request",
+    )
+    key = client.post(url, json=body).json()["id"]
+    body.update(ticket=key, action="Revise", note="Amended request")
+    assert client.post(url, json=body).is_success
+    assert client.post(url, json={**body, "action": "Withdrawn"}).status_code == 400
+    t = client.get(url).json()["tickets"][0]
+    assert t["note"] == "Amended request" and t["history"][0]["note"] == "Original request"
+    assert client.post(url, json={**body, "action": "Withdrawn", "version": 1}).is_success
+
+
+def test_personal_annotation(client):
+    _, _, po = setup_order(client)
+    _, login = account(client, "buyer")
+    original = dict(client.cookies)
+    assert client.post("/api/auth/login", json=login).is_success
+    url = "/api/corrections"
+    body = dict(
+        collection="orders",
+        target=po,
+        revision=client.get("/api/workspace").json()["revision"],
+        action="Note",
+        note="My own follow-up",
+    )
+    key = client.post(url, json=body).json()["id"]
+    body.update(ticket=key, note="Revised follow-up")
+    assert client.post(url, json=body).is_success
+    assert client.post(url, json=body).status_code == 400
+    client.cookies.clear()
+    client.cookies.update(original)
+    assert client.get(url).json()["tickets"] == []
+    assert client.post(url, json={**body, "version": 1}).status_code == 400
+
+
+def test_edit_personal_routine(client):
+    url = "/api/assist/recipes"
+    row = client.post(url, json=dict(name="Orders", instruction="Draft purchase orders")).json()[0]
+    assert client.post(url, json=dict(schedule=row["id"], daily=True)).is_success
+    data = dict(replace=row["id"], name="Quotations", instruction="Draft RFQs")
+    revised = client.post(url, json=data).json()[0]
+    assert revised["version"] == 1 and revised["name"] == "Quotations" and not revised["daily"]
+    assert client.post(url, json=data).status_code == 400
+    assert client.post(url, json=dict(remove=row["id"])).status_code == 400
+    assert client.post(url, json=dict(schedule=row["id"], version=1, daily=True)).is_success
+    assert client.post(url, json=dict(remove=row["id"], version=1)).json() == []
+
+
+def test_unsupported_qualifier(client):
+    _, item, _ = setup_order(client)
+    for suffix in ("and approve payment", "only if approved", "unless delayed"):
+        assert (
+            workflow(client, f"Set category of {item} to Supplies because audit {suffix}").status_code == 400
+        )
+
+
+def test_bilingual_edit_phrases():
+    from lubriflow.field_edits import ARABIC, RULES
+    from lubriflow.routines import parse
+
+    assert RULES.keys() == ARABIC.keys()
+    for action, rule in RULES.items():
+        if rule.manual:
+            continue
+        target = "PO-000001" + (" item ITM-000001" if rule.kind.startswith("line") else "")
+        for phrase in (
+            f'Set {rule.label} on {target} to "3" because "Updated"',
+            f'عدّل {ARABIC[action]} {target} إلى "3" بسبب "تحديث"',
+        ):
+            assert parse(phrase)[0][1] == action, action

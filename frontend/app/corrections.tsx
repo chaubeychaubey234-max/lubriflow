@@ -31,12 +31,15 @@ export default function Corrections({
   const t = (a: string, b: string) => (ar ? b : a);
   const title = t("Correction requests", "طلبات التصحيح");
   const labels: Record<string, string> = {
+    Note: t("Save personal note", "حفظ ملاحظة شخصية"),
+    Revise: t("Save revision", "حفظ التعديل"),
     Request: t("Submit request", "إرسال الطلب"),
     Resolved: t("Mark resolved", "تحديد كمحلول"),
     Declined: t("Decline", "رفض"),
     Withdrawn: t("Withdraw", "سحب"),
   };
   const states: Record<string, string> = {
+    Personal: "شخصية",
     Open: "مفتوح",
     Resolved: "تم الحل",
     Declined: "مرفوض",
@@ -60,6 +63,7 @@ export default function Corrections({
           target: ticket?.target || target,
           revision,
           action,
+          version: ticket?.history?.length || 0,
           ticket: ticket?.id || "",
           note,
         });
@@ -131,6 +135,22 @@ export default function Corrections({
         </p>
         <p role="status">{busy ? t("Updating…", "جارٍ التحديث…") : message}</p>
         <fieldset disabled={busy}>
+          {!ticket && (
+            <label>
+              {t("Entry type", "نوع الإدخال")}
+              <select value={action} onChange={(e) => decide(e.target.value)}>
+                <option value="Request">
+                  {t("Request administrator review", "طلب مراجعة المسؤول")}
+                </option>
+                <option value="Note">
+                  {t(
+                    "Personal note · only visible to you here",
+                    "ملاحظة شخصية تظهر لك فقط هنا",
+                  )}
+                </option>
+              </select>
+            </label>
+          )}
           {!ticket ? (
             <>
               <label>
@@ -139,7 +159,8 @@ export default function Corrections({
                   value={group}
                   onChange={(e) => {
                     select(e.target.value);
-                    reset();
+                    pick("");
+                    search("");
                   }}
                 >
                   {groups.map((g) => (
@@ -215,16 +236,41 @@ export default function Corrections({
           {tickets.map((r) => (
             <article key={r.id}>
               <strong>
-                {r.target} · {ar ? states[r.status] : r.status}
+                {r.collection} · {r.target} · {ar ? states[r.status] : r.status}
               </strong>
               <p>
                 {r.name} · {r.createdAt.slice(0, 10)} · {r.note}
               </p>
+              {!!r.history?.length && (
+                <details>
+                  <summary>
+                    {t("Prior versions", "الإصدارات السابقة")} ·{" "}
+                    {r.history.length}
+                  </summary>
+                  {r.history.map((h: Row, i: number) => (
+                    <p key={i}>
+                      {h.replacedAt.slice(0, 10)} · {h.note}
+                    </p>
+                  ))}
+                </details>
+              )}
               {r.decisionNote && <p>{r.decisionNote}</p>}
+              {r.status === "Personal" && !ticket && (
+                <button
+                  onClick={() => {
+                    choose(r);
+                    decide("Note");
+                    write(r.note);
+                    modal.current?.scrollTo(0, 0);
+                  }}
+                >
+                  {t("Edit personal note", "تعديل ملاحظتي")}
+                </button>
+              )}
               {r.status === "Open" &&
                 !ticket &&
                 (r.author === actor.id
-                  ? ["Withdrawn"]
+                  ? ["Revise", "Withdrawn"]
                   : actor.role === "admin"
                     ? ["Resolved", "Declined"]
                     : []
@@ -234,7 +280,7 @@ export default function Corrections({
                     onClick={() => {
                       choose(r);
                       decide(a);
-                      write("");
+                      write(a === "Revise" ? r.note : "");
                       modal.current?.scrollTo(0, 0);
                     }}
                   >
