@@ -65,7 +65,7 @@ In **Team centre → Roles**, choose a base role. Standard access keeps its read
 | Own | Records attributed to the signed-in employee |
 | Department | Own records plus those of active colleagues in the same current department. Without a department only the employee's records appear. |
 | Company | Selected collections across the current company within base-role limits |
-| Branch or warehouse | Read-only records with an exact matching branch or warehouse ID on the record. Untagged records are excluded. |
+| Branch or warehouse | Records with an exact matching branch or warehouse ID on the record. Untagged records are excluded. |
 
 Choose the collections and optional field groups. In **Hide fields for individual record types**, disable amounts for orders while allowing item prices, for example. Check with a separate account after assigning the role under **Directory**. The server filters scalar fields, line items and journal entries. IDs, dates, due dates and status may remain visible, and requisition entry includes the active item catalogue. The private desk supports requisition entry, decisions and the narrow changes below. Approvers need quantities and amounts. Self-approval is prohibited.
 
@@ -90,7 +90,7 @@ The examples use supported phrases. Unknown conditions can require manual entry.
 
 ## Changes with a reason
 
-Use the change form above the document table or preview a command under **Multi-step workflows and saved routines**. Substitute the actual IDs, quantities and dates. The action must be enabled in the role. A private desk supports manual edits only. The agent uses the same checks and records the reason, actor, date and before and after values.
+Use the change form above the document table or preview a command under **Multi-step workflows and saved routines**. Substitute the actual IDs, quantities and dates. The action must be enabled in the role. A private desk can also preview and confirm explicitly granted field changes through Edit records. The agent uses the same checks and records the reason, actor, date and before and after values.
 
 | Instruction | Conditions |
 | --- | --- |
@@ -98,10 +98,25 @@ Use the change form above the document table or preview a command under **Multi-
 | Reschedule PO-000001 to 2030-05-15 because "Supplier ETA" | The order is a draft without downstream activity. |
 | Change due date for BILL-000001 to 2030-06-30 because "Revised terms" then match BILL-000001 | The bill awaits matching. This operation preserves invoice amounts. |
 
-The agent shows proposed changes before confirmation. A stale preview must be replaced. Branch and warehouse views remain read-only. Editing posted documents or changing another person's requisition is outside these permissions.
+The agent shows proposed changes before confirmation. A stale preview must be replaced. Branch and warehouse views allow granted field changes and correction requests on matching records. Editing posted documents or changing another person's requisition is outside these permissions.
 
 ## Reports and CSV exports
 
 Go to **Team centre → Roles → Reports and CSV exports**. A custom role starts without CSV grants. Enable individual collections and, for a standard finance role, choose from trial balance, ledger, ageing, reconciliation, budget, cash movements and open invoices. The report blocks cover finance, purchasing insights, inventory and traceability, UAE tax checks and cash outlook. They do not remove the underlying standard workspace records. Use private visibility to restrict those.
 
 A CSV export reads the current company and workspace version again. Private exports contain only permitted scalar columns across all visible rows in the selected collection, regardless of the search filter. Nested lines are excluded. The financial report date range is applied on the server. CSV permissions cannot prevent someone from copying information they can already read.
+
+## Edit records and request corrections
+
+Use the pencil in the header. Select a record type, field and matching record. For a line change choose the item as well. Enter a reason and check the old and new values. Use manual review for one change, or queue up to eight eligible changes and confirm the combined preview. If the record, role or company changes, refresh and check the proposal again.
+
+In Team centre, grant only the actions required for each custom role. Private roles also need the matching collection and visibility groups in the [edit matrix](EDIT_MATRIX.md). Enable confirmed workflows separately. Manual-only settings override workflow access. Branch and warehouse scopes exclude untagged rows. A private workflow cannot create unrelated records.
+
+Examples for the workflow box, using sample IDs that must exist in the active company
+
+- `Request 2 ITM-000001 and 4 "Cartons"` creates a pending requisition after confirmation. Use exact active item names, SKUs in quotes or IDs. The proposal uses base units and catalogue prices.
+- `اطلب 3 ITM-000001` requests three base units.
+- `Set item category on ITM-000001 to "Packaging" because "Catalogue cleanup" then change item lead days on ITM-000001 to 10 because "New supplier terms"` previews two changes together.
+- `Change order quantity on PO-000001 item ITM-000001 to 3 because "Revised demand"` requires a manual draft and an unambiguous line.
+
+Use **Correction requests** for a protected or posted record. Select a visible record with an ID and describe the issue without including secrets. The requester can withdraw an open ticket. A different administrator can record the resolution or decline with an explanation. Use the original accounting, inventory or purchasing workflow for credit notes, reversals, adjustments or replacement documents. Closing the ticket leaves the transaction untouched. Refresh requests to see new decisions.

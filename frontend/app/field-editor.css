@@ -1,0 +1,71 @@
+dialog.edit-desk {
+  width: min(640px, 94vw);
+  max-height: 88dvh;
+  margin: auto;
+  padding: 24px;
+  border: 1px solid #ddd5e3;
+  border-radius: 16px;
+  background: #fff;
+  color: #302638;
+  box-shadow: 0 20px 80px #1a102b40;
+}
+dialog.edit-desk::backdrop {
+  background: #1d172960;
+}
+.edit-desk .edit-title,
+.edit-desk .edit-controls {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+}
+.edit-desk h2 {
+  margin: 0;
+}
+.edit-desk fieldset {
+  display: grid;
+  gap: 15px;
+  padding: 16px 0 0;
+  border: none;
+  min-width: 0;
+}
+.edit-desk .edit-pair {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.edit-desk label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.edit-desk input,
+.edit-desk select {
+  width: 100%;
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid #d5cfdb;
+  border-radius: 7px;
+}
+.edit-desk article {
+  padding: 12px;
+  background: #f6f4f9;
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.edit-desk button {
+  padding: 8px 12px;
+  border-radius: 7px;
+}
+.edit-desk .primary {
+  background: #483656;
+  color: white;
+}
+@media (max-width: 540px) {
+  .edit-desk .edit-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

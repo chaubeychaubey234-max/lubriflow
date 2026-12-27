@@ -1,5 +1,6 @@
 "use client";
 import {TeamCentre,SupplierDesk} from "./team-centre";
+import FieldEditor from "./field-editor";
 import AmendmentForm from "./amendment-form";
 import PurchasingView from "./purchasing-view";
 import CashReview from "./cash-review";
@@ -1466,6 +1467,7 @@ export default function Workspace() {
             {language === "ar" ? "مساحة العمل" : "Workspace"} <ChevronRight size={13} /> {pageTitle(page, current.title)}
           </div>
           <div className="top-actions">
+            <FieldEditor key={actor.id+":"+selectedCompany+":"+actor.rights} actor={actor} records={state} revision={revision} initial={current.collection} ar={language==="ar"} api={api} refresh={refresh}/>
             <AssistPanel manualOnly={actor.manualOnly||[]} workflowAllowed={!!actor.automate} revision={revision} download={downloadCSV} scope={actor.id+":"+selectedCompany} launch={launch} can={a=>can(actor,a)} page={page} title={pageTitle} navigate={navigate} detail={setDetail} create={prepareForm} key={actor.id + ":" + selectedCompany} api={api} refresh={refresh} role={actor.role} state={state} ar={language === "ar"} reviewInvoice={fields => open("invoice", {
               number: fields.InvoiceId?.value ?? "", amount: fields.InvoiceTotal?.value ?? "",
               supplierDate: fields.InvoiceDate?.value ?? "", due: fields.DueDate?.value ?? "",

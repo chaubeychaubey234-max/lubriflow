@@ -10,7 +10,9 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 web = root / (
-    "frontend/.scope-build/standalone"
+    "frontend/.edit-build/standalone"
+    if os.getenv("EDIT_REVIEW") == "1"
+    else "frontend/.scope-build/standalone"
     if os.getenv("SCOPE_REVIEW") == "1"
     else "frontend/.ops-build/standalone"
     if "--ops" in sys.argv
@@ -27,6 +29,8 @@ def browser(directory, env):
         web_port, api_port = "3324", "58326"
     if os.getenv("SCOPE_REVIEW") == "1":
         web_port, api_port = "3327", "58329"
+    if os.getenv("EDIT_REVIEW") == "1":
+        web_port, api_port = "3331", "58331"
     origin = "http://127.0.0.1:" + web_port
     env.update(
         APP_ORIGIN=origin,

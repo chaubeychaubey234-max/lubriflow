@@ -72,6 +72,7 @@ def apply_step(state, action, data, identity):
                 "item",
                 "remaining",
                 "cancellationReason",
+                "field",
                 "before",
                 "after",
             )

@@ -738,9 +738,11 @@ export function TeamCentre({
                       <option value="company">
                         Company · selected records
                       </option>
-                      <option value="branch">One branch · read only</option>
+                      <option value="branch">
+                        One branch · tagged records
+                      </option>
                       <option value="warehouse">
-                        One warehouse · read only
+                        One warehouse · tagged records
                       </option>
                       <option value="own">Private desk · my records</option>
                       <option value="department">
@@ -828,8 +830,8 @@ export function TeamCentre({
                       name="automate"
                       defaultChecked={data.policies[edit]?.automate}
                     />{" "}
-                    Allow confirmed workflows with the selected actions
-                    (standard workspace only)
+                    Allow confirmed workflows with the selected actions (private
+                    views support selected field edits only)
                   </label>
                   <div className="team-rights">
                     {data.choices[base].map((a: string) => (
@@ -843,6 +845,9 @@ export function TeamCentre({
                           )}
                         />
                         {a.replace(/([A-Z])/g, " $1")}
+                        {data.editRequirements?.[a] && (
+                          <small> · {data.editRequirements[a]}</small>
+                        )}
                       </label>
                     ))}
                   </div>
@@ -910,6 +915,9 @@ export function TeamCentre({
                             ]?.manualOnly?.includes(a)}
                           />
                           {a.replace(/([A-Z])/g, " $1")}
+                          {data.editRequirements?.[a] && (
+                            <small> · {data.editRequirements[a]}</small>
+                          )}
                         </label>
                       ))}
                     </div>

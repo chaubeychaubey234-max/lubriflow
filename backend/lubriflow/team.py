@@ -250,10 +250,12 @@ def dashboard(u=Depends(staff), db=Depends(database), page: int = Query(0, ge=0,
         .order_by(TeamEntry.updated.desc())
         .limit(50)
     )
+    from .field_edits import RULES
     from .visibility import MODULES,FIELDS
     from .access_reports import REPORT_ROUTES,REPORT_EXPORTS
     return dict(
         reportTypes=sorted(REPORT_ROUTES) if admin else [],reportExports=sorted(REPORT_EXPORTS) if admin else [],
+        editRequirements={k:f"{v.group} / {v.visibility}" for k,v in RULES.items()} if admin else {},
         recordTypes=sorted(MODULES) if admin else [],fieldGroups=sorted(FIELDS) if admin else [],
         version=version(db, c),
         me=u.id,

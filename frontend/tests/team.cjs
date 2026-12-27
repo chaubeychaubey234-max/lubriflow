@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
     assert.ok(
       [
         "http://127.0.0.1:3317",
-        "http://127.0.0.1:3327",
+        "http://127.0.0.1:3331","http://127.0.0.1:3327",
         "http://127.0.0.1:3324",
         "http://127.0.0.1:3321",
       ].includes(base),

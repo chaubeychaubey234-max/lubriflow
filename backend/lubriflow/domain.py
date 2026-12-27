@@ -4,6 +4,7 @@ All money calculations use Decimal; a failed command leaves the supplied state u
 """
 
 from copy import deepcopy
+from .field_edits import RULES as FIELD_RULES
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from .currency_precision import currency_exponent, decimal_amount
@@ -37,6 +38,12 @@ PERMISSIONS = {
     "viewer": set(),
     "system": {"requisition", "forecastRequisition", "convert", "order", "submit", "approve", "match", "escalateApproval"},
 }
+for role_name in PERMISSIONS.keys() - {"viewer", "system"}:
+    PERMISSIONS[role_name].add("requestCorrection")
+for permission, rule in FIELD_RULES.items():
+    for role_name in rule.roles.split():
+        PERMISSIONS[role_name].add(permission)
+
 ACTIVE_PO = {"Issued", "Acknowledged", "Part received", "Received"}
 POSTED = {"Posted", "Part paid", "Paid"}
 
@@ -608,6 +615,9 @@ def perform(s, action, d, actor):
     if action in {"createRFQ", "closeRFQ", "supplierMessaging", "messagingPolicy", "queueSupplierMessage", "cancelSupplierMessage"}:
         from .messaging import message_action
         return message_action(s, action, d, actor)
+    if action in FIELD_RULES:
+        from .field_edits import update
+        return update(s,action,d,actor)
     from .amendments import CHANGES,amend
     if action in CHANGES:
         return amend(s,action,d,actor)

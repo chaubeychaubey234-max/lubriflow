@@ -646,7 +646,7 @@ def workflow(body:routines.Instruction,user=Depends(staff),db=Depends(database))
     from .auth import verify_current_rights
     verify_current_rights(db,user)
     require(body.revision==tenant.revision,"Workspace changed. Refresh before planning.")
-    steps,report=routines.plan(load(db,tenant),routines.routine_actor(user),body,user.rights)
+    steps,report=routines.scoped_plan(db,user,load(db,tenant),body)
     result=store_preview(db,tenant,user,steps) if steps else dict(steps=[],id=None)
     return dict(result,report=report,instruction=body.instruction)
 
@@ -673,7 +673,7 @@ def confirm(plan_id: str, user=Depends(staff), db=Depends(database)):
     state = load(db, tenant)
     if workflow:
         require(workflow["day"]==today(),"Business date changed. Prepare a new workflow.")
-        verified,_=routines.plan(deepcopy(state),routines.routine_actor(user),routines.Instruction(instruction=workflow["instruction"],revision=plan.revision),user.rights)
+        verified,_=routines.scoped_plan(db,user,deepcopy(state),routines.Instruction(instruction=workflow["instruction"],revision=plan.revision))
         require(verified==plan.steps,"Eligible actions changed. Prepare a new workflow.")
     for step in plan.steps:
         effects = perform_step(state, step["action"], step["data"], actor(user))

@@ -1,0 +1,249 @@
+from test_api import mutation, setup_order
+from test_team import send, account
+from test_routines import workflow, confirm
+
+pytest_plugins = ["test_api"]
+
+
+def test_confirmed_batch(client):
+    supplier, item, po = setup_order(client)
+    phrase = f'Set item category on {item} to "Packaging" because "Catalogue cleanup" then change supplier lead days for {supplier} to 12 because "New timing" then update order note {po} to "Call before delivery" because "Access"'
+    r = workflow(client, phrase)
+    assert r.is_success, r.text
+    plan = r.json()
+    assert len(plan["steps"]) == 3
+    assert plan["steps"][0]["effects"][0]["after"] == "Packaging"
+    assert not client.get("/api/workspace").json()["state"]["items"][0]["category"]
+    assert confirm(client, plan).is_success
+    assert confirm(client, plan).is_success
+    state = client.get("/api/workspace").json()["state"]
+    assert len(state["items"][0]["changeLog"]) == 1
+    assert state["suppliers"][0]["leadDays"] == 12
+    assert state["orders"][0]["note"] == "Call before delivery"
+    assert (
+        workflow(
+            client,
+            f'Set reorder point {item} to 3 because "Forecast" then change target stock {item} to 2 because "Forecast"',
+        ).status_code
+        == 400
+    )
+    assert client.get("/api/workspace").json()["state"]["items"][0]["reorder"] == 0
+
+
+def test_private_edits(client):
+    _, item, po = setup_order(client)
+    person, login = account(client, "buyer")
+    role = send(
+        client,
+        "policy",
+        base="buyer",
+        scope="warehouse",
+        location="WH-MAIN",
+        name="Dispatch",
+        modules=["orders"],
+        fields=["notes", "references"],
+        actions=["draftNote", "draftReference"],
+        manualOnly=["draftReference"],
+        automate=True,
+    )
+    send(client, "person", id=person, policy=role)
+    assert client.post("/api/auth/login", json=login).is_success
+    for phrase in (
+        "submit draft orders",
+        f'set item category {item} to "Tools" because "Fix"',
+        f'set order reference {po} to "Docs" because "Client"',
+    ):
+        assert workflow(client, phrase).status_code == 403
+    r = workflow(client, f'set order note {po} to "Instructions" because "Test"')
+    assert r.is_success, r.text
+    assert "price" not in r.text and "supplierAddress" not in r.text
+    assert confirm(client, r.json()).is_success
+    assert mutation(client, "draftReference", dict(id=po, value="123", reason="Update")).is_success
+    assert (
+        mutation(
+            client, "draftNote", dict(id=po, value="Attempt", reason="Test", supplier="fake")
+        ).status_code
+        == 400
+    )
+    assert (
+        mutation(client, "draftNote", dict(id="PO-999999", value="Attempt", reason="Test")).status_code == 403
+    )
+    assert client.get("/api/assist/recipes").status_code == 403
+
+
+def test_off_scope_and_locked(client):
+    _, _, po = setup_order(client)
+    assert mutation(client, "submit", dict(id=po)).is_success
+    assert mutation(client, "draftNote", dict(id=po, value="Late", reason="Late edit")).status_code == 400
+    assert (
+        workflow(client, 'Change counted quantity COUNT-000001 to 2 because "Physical check"').status_code
+        == 403
+    )
+    assert (
+        workflow(client, 'Set supplier bank details SUP-000001 to "new bank" because "request"').status_code
+        == 400
+    )
+    send(
+        client,
+        "policy",
+        400,
+        base="buyer",
+        name="Hidden",
+        scope="company",
+        modules=["orders"],
+        fields=["notes"],
+        hidden={"orders": ["notes"]},
+        actions=["draftNote"],
+    )
+    staff, login = account(client, "buyer")
+    policy = send(
+        client,
+        "policy",
+        name="Other",
+        base="buyer",
+        scope="warehouse",
+        location="WH-OTHER",
+        modules=["orders"],
+        fields=["notes"],
+        actions=["draftNote"],
+        automate=True,
+    )
+    send(client, "person", id=staff, policy=policy)
+    assert client.post("/api/auth/login", json=login).is_success
+    assert workflow(client, f'Change order note {po} to "New" because "Testing"').status_code == 403
+
+
+def test_new_request(client):
+    supplier, item, _ = setup_order(client)
+    second = mutation(
+        client, "item", dict(name="Mailer", unit="ea", supplier=supplier, price=2, target=10)
+    ).json()["result"]["id"]
+    r = workflow(client, f'Please request 4 units of "Test item" and 6 {second}')
+    assert r.is_success, r.text
+    assert not client.get("/api/workspace").json()["state"]["requisitions"]
+    assert confirm(client, r.json()).is_success
+    request = client.get("/api/workspace").json()["state"]["requisitions"][0]
+    assert request["status"] == "Pending"
+    assert [(line["item"], line["qty"], line["price"]) for line in request["lines"]] == [
+        (item, 4, 5),
+        (second, 6, 2),
+    ]
+    assert workflow(client, 'اطلب ٣ "Mailer"').is_success
+    for phrase in (
+        'Request 4 "unknown"',
+        f'Request 2 {item} and 4 "Test item"',
+        f"Request 1 {item} under AED 3",
+        f"Request 2 {item} then approve it",
+    ):
+        assert workflow(client, phrase).status_code == 400
+
+
+def test_draft_line_totals_and_permission(client):
+    _, item, po = setup_order(client)
+    phrase = f'Change order quantity on {po} item {item} to 4 because "Revised need" then set order price on {po} item {item} to 12.50 because "Negotiated" then submit {po}'
+    r = workflow(client, phrase)
+    assert r.is_success, r.text
+    assert r.json()["steps"][1]["effects"][0]["total"] == 52.5
+    assert confirm(client, r.json()).is_success
+    order = client.get("/api/workspace").json()["state"]["orders"][0]
+    assert order["status"] == "Pending approval" and order["lines"][0]["qty"] == 4
+    assert workflow(client, phrase).status_code == 400
+    send(
+        client,
+        "policy",
+        400,
+        name="No prices",
+        base="buyer",
+        scope="company",
+        modules=["orders"],
+        fields=["lines"],
+        actions=["draftOrderPrice"],
+    )
+
+
+def test_real_rfq_and_production_edits(client):
+    from lubriflow.domain import today
+
+    supplier, item, _ = setup_order(client)
+    ref = mutation(
+        client, "createRFQ", dict(supplier=supplier, due=today(), lines=[dict(item=item, qty=2)])
+    ).json()["result"]["id"]
+    r = workflow(
+        client,
+        f'Set rfq deadline on {ref} to 2035-10-01 because "Review" then close rfq {ref} because "Cancelled"',
+    )
+    assert r.is_success, r.text
+    assert confirm(client, r.json()).is_success
+    assert mutation(client, "settings", dict(modules=dict(manufacturing=True))).is_success
+    output = mutation(
+        client, "item", dict(name="Kit", unit="ea", supplier=supplier, price=0, target=10)
+    ).json()["result"]["id"]
+    bom = mutation(
+        client, "bom", dict(name="Build", output=output, outputQty=1, lines=[dict(item=item, qty=2)])
+    ).json()["result"]["id"]
+    prod = mutation(client, "productionOrder", dict(bom=bom, qty=2)).json()["result"]["id"]
+    r = workflow(
+        client,
+        f'Set production quantity on {prod} to 5 because "New requirement" then release production {prod}',
+    )
+    assert r.is_success, r.text
+    assert confirm(client, r.json()).is_success
+    state = client.get("/api/workspace").json()["state"]
+    assert state["productionOrders"][0]["lines"][0]["qty"] == 10
+    assert state["productionOrders"][0]["status"] == "Released"
+
+
+def test_correction_control(client):
+    _, item, po = setup_order(client)
+    person, login = account(client, "buyer")
+    role = send(
+        client,
+        "policy",
+        base="buyer",
+        scope="warehouse",
+        location="WH-MAIN",
+        name="Review",
+        modules=["orders"],
+        fields=["notes"],
+        actions=["requestCorrection"],
+    )
+    send(client, "person", id=person, policy=role)
+    admin = dict(client.cookies)
+    assert client.post("/api/auth/login", json=login).is_success
+    current = client.get("/api/workspace").json()
+    body = dict(
+        collection="orders",
+        target=po,
+        revision=current["revision"],
+        action="Request",
+        note="Please review quantity",
+    )
+
+    def submit(**overrides):
+        return client.post("/api/corrections", json={**body, **overrides})
+
+    assert submit(collection="items", target=item).status_code == 403
+    assert submit(revision=-1).status_code == 409
+    res = submit()
+    assert res.is_success, res.text
+    key = res.json()["id"]
+    assert submit().status_code == 400
+    assert submit(ticket=key, action="Resolved").status_code == 400
+    assert client.get("/api/corrections").json()["groups"] == ["orders"]
+    client.cookies.clear()
+    client.cookies.update(admin)
+    assert submit(ticket=key, action="Resolved", note="Reviewed with buying").is_success
+    assert submit(ticket=key, action="Declined").status_code == 400
+    assert client.get("/api/corrections").json()["tickets"][0]["status"] == "Resolved"
+    assert client.get("/api/workspace").json()["revision"] == body["revision"]
+    own = submit().json()["id"]
+    assert submit(ticket=own, action="Resolved").status_code == 400
+    assert submit(ticket=own, action="Withdrawn").is_success
+
+
+def test_arabic_request(client):
+    _, item, _ = setup_order(client)
+    preview = workflow(client, f"اطلب 3 {item}")
+    assert preview.is_success, preview.text
+    assert confirm(client, preview.json()).is_success
+    assert client.get("/api/workspace").json()["state"]["requisitions"][0]["lines"][0]["qty"] == 3

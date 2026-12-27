@@ -10,3 +10,4 @@ node_modules
 .team-build
 .ops-build
 .scope-build/
+.edit-build/

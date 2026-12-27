@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from .models import TeamEntry
 from .amendments import CHANGES
+from .field_edits import RULES
 from .domain import COLLECTIONS, require
 
 # Collections are never returned wholesale. Adding a new table requires an explicit review.
@@ -12,19 +13,23 @@ MODULES = set(
 ) & set(COLLECTIONS)
 GROUPS = {
     "amounts": "currency amount tax freight total price discount balance debit credit cost value rate unitCost materialCost paid",
-    "notes": "note decisionNote",
+    "notes": "note decisionNote inspectionNote locationNote reviewMemo",
     "supplier": "supplier",
     "author": "createdBy actor",
     "identity": "name code number unit sku",
-    "references": "source order customer receipt invoice account project costCentre quote requisition",
+    "references": "reference source order customer receipt invoice account project costCentre quote requisition",
     "location": "warehouse branch bin",
     "stock": "item qty remaining stock counted expected lot serial expiry output outputQty",
+    "planning": "reorder target leadDays packSize minOrder",
+    "catalogue": "category specification",
+    "logistics": "address destination deliveryTerms dispatchThrough",
+    "contactDetails": "phone contact",
     "dates": "validFrom validUntil scheduledFor",
 }
 FIELDS = set(GROUPS) | {"lines", "entries"}
 
 
-WRITES = set(CHANGES) | {"requisition", "approvePR", "rejectPR"}
+WRITES = set(RULES) | set(CHANGES) | {"requestCorrection", "requisition", "approvePR", "rejectPR"}
 
 
 def restrictions(db, c, user_id, role):
@@ -54,7 +59,10 @@ def validate(b):
         set(b.hidden) <= set(b.modules) and all(set(v) <= set(b.fields) for v in b.hidden.values()),
         "Unknown field override.",
     )
-    require(not b.actions or b.scope not in ("warehouse", "branch"), "Location views are read-only.")
+    require(
+        b.scope not in ("warehouse", "branch") or set(b.actions) <= set(RULES) | {"requestCorrection"},
+        "Location views allow field-level edits and correction requests.",
+    )
     require(b.scope not in ("warehouse", "branch") or b.location.strip(), "Choose a location ID.")
     require(
         "convertSalesQuote" not in b.actions or "salesOrder" in b.actions,
@@ -62,10 +70,30 @@ def validate(b):
     )
     if b.scope != "standard":
         require(
-            b.modules and set(b.actions) <= WRITES and not b.automate,
+            b.modules
+            and set(b.actions) <= WRITES
+            and (
+                not b.automate
+                or any(a in RULES and not RULES[a].manual and a not in b.manualOnly for a in b.actions)
+            ),
             "Choose supported private desk operations.",
         )
         for action in b.actions:
+            if action == "requestCorrection":
+                continue
+            if action in RULES:
+                spec = RULES[action]
+                require(
+                    spec.group in b.modules
+                    and spec.visibility in set(b.fields) - set(b.hidden.get(spec.group, [])),
+                    f"Enable {spec.group} and {spec.visibility} for {action}.",
+                )
+                if spec.kind.startswith("line"):
+                    require(
+                        "amounts" in set(b.fields) - set(b.hidden.get(spec.group, [])),
+                        "Line edits require amounts.",
+                    )
+                continue
             module = CHANGES.get(action, ("requisitions",))[0]
             require(module in b.modules, "Enable " + module + " for this action.")
             if action == "adjustRequest":
@@ -122,7 +150,7 @@ def permitted_authors(db, user):
 
 
 def visible(row, authors):
-    return row.get("createdBy", row.get("actor")) in authors
+    return row.get("createdBy", row.get("actorId", row.get("actor", row.get("proposedBy")))) in authors
 
 
 def selected_fields(access, module):
@@ -181,6 +209,24 @@ def project(db, user, state):
 
 
 def command_data(db, user, state, action, data):
+    if action in RULES:
+        spec = RULES[action]
+        scope = user.access["scope"]
+        authors = permitted_authors(db, user)
+
+        def within(row):
+            if scope in ("branch", "warehouse"):
+                return bool(user.access.get("location")) and row.get(scope) == user.access["location"]
+            return scope == "company" or visible(row, authors)
+
+        if (
+            spec.group not in user.access["modules"]
+            or spec.visibility not in selected_fields(user.access, spec.group)
+            or (spec.kind.startswith("line") and "amounts" not in selected_fields(user.access, spec.group))
+            or not any(row["id"] == data.get("id") and within(row) for row in state[spec.group])
+        ):
+            raise HTTPException(403, "Record or field unavailable.")
+        return data
     if action in CHANGES:
         group = CHANGES[action][0]
         if group not in user.access["modules"] or user.access["scope"] not in (

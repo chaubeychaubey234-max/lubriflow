@@ -23,4 +23,6 @@ An employee can claim a visible unassigned notice, release their own task or esc
 
 ## Custom role boundaries
 
-See the [configuration guide](TEAM_OPERATIONS.md). Standard custom roles retain base visibility and narrow workspace actions. The routines permission also requires every underlying action, including order creation for conversion or award. Manual-only actions stay unavailable to the workflow planner. Private roles receive a server-filtered response across selected collections and cannot run routines. Location scopes match explicit record tags. Directory labels alone do not grant access.
+See the [configuration guide](TEAM_OPERATIONS.md). Standard custom roles retain base visibility and narrow workspace actions. The routines permission also requires every underlying action, including order creation for conversion or award. Manual-only actions stay unavailable to the workflow planner. Private roles receive a server-filtered response across selected collections and can opt into confirmed workflows for individually permitted field edits only. Location scopes match explicit record tags. Directory labels alone do not grant access.
+
+See the [field-level matrix](EDIT_MATRIX.md) for the individual grants. The separate requestCorrection permission allows requests on visible records only. Standard operational staff have this permission by default. Viewers, suppliers and system accounts cannot submit them. Custom roles must explicitly include it. Only a different company administrator can resolve or decline.

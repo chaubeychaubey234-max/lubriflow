@@ -8,6 +8,8 @@ from sqlalchemy import select
 from .domain import allowed, require, today
 from .models import TeamEntry, uid
 from .workflow_steps import effect_digest
+from .field_edits import RULES, FINANCE, parse_edit
+from .request_intent import parse_request, resolve
 
 # Full matches only. Never discard a qualifier or broaden an unknown reference.
 DIRECT = {
@@ -99,6 +101,24 @@ def parse(raw):
     steps = []
     for original in parts:
         phrase = original.lower()
+        request = parse_request(original)
+        if request:
+            require(
+                not any(x[0] == "requested" for x in steps),
+                "Combine all requested items into one requisition.",
+            )
+            steps.append(request)
+            continue
+        field_edit = parse_edit(original)
+        if field_edit:
+            require(
+                not any(
+                    x[1:3] == field_edit[1:3] and x[3].get("item") == field_edit[3].get("item") for x in steps
+                ),
+                "Update each field once per record.",
+            )
+            steps.append(field_edit)
+            continue
         update = re.fullmatch(
             r'(?:reschedule|move|change due date for|غيّر موعد) ((?:po|bill)-[0-9]{6,12}) (?:to|إلى) ([0-9]{4}-[0-9]{2}-[0-9]{2}) (?:because|بسبب) "([^"]{2,180})"',
             phrase,
@@ -125,12 +145,12 @@ def parse(raw):
                 reason = original.split('"')[1]
             act, prefix = (DIRECT | WITH_REASON)[name]
             require(
-                kind.upper() == prefix
+                (kind.upper() == prefix or (prefix == "RFQ" and kind.upper() == "REQQUOTE"))
                 and bool(reason and reason.strip()) == (name in WITH_REASON)
                 and (reason is None or reason.strip()),
                 'Check the document ID. For cancellation, closure or reservation release, add because "your reason".',
             )
-            ref = prefix + "-" + num
+            ref = kind.upper() + "-" + num
             require(not any(x[1:3] == (act, ref) for x in steps), "Duplicate target.")
             steps.append(("direct", act, ref, reason or ""))
             continue
@@ -166,6 +186,10 @@ def parse(raw):
         require(full not in steps, "Remove duplicate instructions.")
         steps.append(full)
     keys = {k for k, _, _, _ in steps}
+    require(
+        "requested" not in keys or not keys.intersection({"replenish", "forecast"}),
+        "Review manual quantities and recommendations separately.",
+    )
     require(not {"forecast", "replenish"} <= keys, "Choose a single stock planning method.")
     require(not {"chain", "submit"} <= keys, "Choose only newly drafted orders or all drafts.")
     require(not {"sendNew", "rfqSend"} <= keys, "Choose new invitations or all invitations.")
@@ -179,6 +203,8 @@ def routine_actor(user):
 
 
 def ensure(identity, action):
+    if action in RULES and RULES[action].manual:
+        raise HTTPException(403, "This action requires manual entry.")
     required = {action}
     if action == "convert":
         required.add("order")
@@ -188,6 +214,18 @@ def ensure(identity, action):
         raise HTTPException(403, "Your role requires manual entry for this operation.")
     if not allowed(identity, action):
         raise HTTPException(403, "Your current role does not permit " + action + ".")
+
+
+def scoped_plan(db, user, state, body):
+    from .visibility import restricted, command_data
+
+    if restricted(user):
+        for key, action, ref, data in parse(body.instruction):
+            if key != "amend" or action not in RULES:
+                raise HTTPException(403, "Private workflows support permitted field changes only.")
+            ensure(routine_actor(user), action)
+            command_data(db, user, state, action, dict(data, id=ref))
+    return plan(state, routine_actor(user), body, user.rights)
 
 
 def plan(state, identity, body, rights):
@@ -202,10 +240,19 @@ def plan(state, identity, body, rights):
         ensure(identity, action)
         if action == "queueSupplierMessage":
             require("delivery" not in paused, "Delivery is paused.")
-        if action in {"changeBillDue", "paymentProposal", "cancelPaymentProposal", "reconcileBank", "match"}:
+        if action in FINANCE | {
+            "changeBillDue",
+            "paymentProposal",
+            "cancelPaymentProposal",
+            "reconcileBank",
+            "match",
+        }:
             require("finance" not in paused, "Finance automation is paused.")
     for index, (key, action, ref, supplier) in enumerate(parsed, 1):
-        if key == "amend":
+        if key == "requested":
+            options = [(action, resolve(state, supplier))]
+            supplier = ""
+        elif key == "amend":
             options = [(action, dict(supplier, id=ref))]
             supplier = ""
         elif key == "direct":

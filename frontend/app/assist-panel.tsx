@@ -403,7 +403,7 @@ export default function AssistPanel({
     if (!request) return;
     if (
       workflowAllowed &&
-      /(?:;|؛| then | ثم |^reschedule |^move (?:po|bill)-|^change due date |^(?:set|change) pr-|^عدّل |^غيّر موعد |^queue |^convert sales |^release (?:production|reservation)|^close rfq |^cancel payment proposal |^حوّل |^أطلق |^حرر |^أغلق |^ألغ |^جهز (?:تذكيرات|دعوات|رسائل)|^match bill-|^submit po-|^draft (?:po|rfq) for pr-)/i.test(
+      /(?:;|؛| then | ثم |^(?:set|update|change) .+ (?:to|إلى) .+ (?:because|بسبب) |^(?:please |can you |could you )?(?:request |requisition |raise a purchase request |create a requisition |اطلب |أنشئ طلب شراء )|^reschedule |^move (?:po|bill)-|^change due date |^(?:set|change) pr-|^عدّل |^غيّر موعد |^queue |^convert sales |^release (?:production|reservation)|^close rfq |^cancel payment proposal |^حوّل |^أطلق |^حرر |^أغلق |^ألغ |^جهز (?:تذكيرات|دعوات|رسائل)|^match bill-|^submit po-|^draft (?:po|rfq) for pr-)/i.test(
         request,
       )
     ) {
@@ -1392,7 +1392,7 @@ export default function AssistPanel({
                       </p>
                       <p>
                         {text(
-                          'Examples with your document IDs · Reschedule PO-000001 to 2030-05-15 because "Vendor ETA" · Change PR-000001 ITM-000001 quantity to 8 because "Updated demand"',
+                          'Set item category on ITM-000001 to "Packaging" because "Catalogue review" · Reschedule PO-000001 to 2030-05-15 because "Vendor ETA" · Change PR-000001 ITM-000001 quantity to 8 because "Updated demand"',
                           'غيّر موعد PO-000001 إلى 2030-05-15 بسبب "تحديث الموعد"',
                         )}
                       </p>
@@ -1525,6 +1525,12 @@ export default function AssistPanel({
                                     r.id +
                                     text(' because ""', ' بسبب ""'),
                                 )
+                            : []),
+                          ...(canRun("requisition") && state.items?.length
+                            ? [
+                                text("Request 1 ", "اطلب 1 ") +
+                                  state.items[0].id,
+                              ]
                             : []),
                           ...(canRun("paymentProposal")
                             ? [text("Draft due payments", "جهز مقترحات الدفع")]

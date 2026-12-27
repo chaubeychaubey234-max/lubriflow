@@ -21,3 +21,4 @@ sample_data
 frontend/.team-build
 frontend/.ops-build
 frontend/.scope-build/
+frontend/.edit-build/

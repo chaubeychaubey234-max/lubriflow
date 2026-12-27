@@ -1,6 +1,7 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import type { Row } from "./forms";
+import FieldEditor from "./field-editor";
 import AmendmentForm from "./amendment-form";
 import RecordAnswer from "./record-answer";
 
@@ -84,6 +85,16 @@ export default function PurchasingView({
             ))}
           </select>
         )}
+        <FieldEditor
+          key={actor.id + ":" + company + ":" + actor.rights}
+          actor={actor}
+          records={state.records}
+          revision={revision}
+          initial={groupFilter}
+          ar={ar}
+          api={api}
+          refresh={refresh}
+        />
         <button onClick={() => refresh()}>{t("Refresh", "تحديث")}</button>
         <button
           onClick={async () => {

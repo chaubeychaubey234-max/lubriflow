@@ -13,7 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, delete, text as sql_text
 from sqlalchemy.exc import IntegrityError
 from .team import router as team_router
+from .corrections import Correction, queue as correction_queue
 from .team_access import enforce
+from .field_edits import catalog as field_catalog
 from .visibility import restricted, project, command_data, MODULES
 from .access_reports import authorize, export_rights, FINANCIAL
 from .config import settings
@@ -226,8 +228,8 @@ def snapshot(db, tenant, user, state=None):
     if user.role != "admin":
         state["accounts"] = state["accounts"] if user.role == "finance" else []
     if restricted(user):
-        return dict(state=project(db,user,state),revision=tenant.revision,actor=dict(actor(user),exports=export_rights(user),blockReports=user.access.get("blockReports",[]),rights=user.rights))
-    return dict(state=state, revision=tenant.revision, actor=dict(actor(user),exports=export_rights(user),blockReports=user.access.get("blockReports",[]),rights=user.rights,manualOnly=user.access.get("manualOnly",[]),automate=user.custom is None or user.access.get("automate",False)))
+        return dict(state=project(db,user,state),revision=tenant.revision,actor=dict(actor(user),canCorrect=allowed(actor(user),"requestCorrection"),editFields=field_catalog(user),exports=export_rights(user),blockReports=user.access.get("blockReports",[]),rights=user.rights))
+    return dict(state=state, revision=tenant.revision, actor=dict(actor(user),canCorrect=allowed(actor(user),"requestCorrection"),editFields=field_catalog(user),exports=export_rights(user),blockReports=user.access.get("blockReports",[]),rights=user.rights,manualOnly=user.access.get("manualOnly",[]),automate=user.custom is None or user.access.get("automate",False)))
 
 
 @app.get("/api/health")
@@ -296,6 +298,16 @@ def logout(request: Request, response: Response, user=Depends(current_user), db=
 
 _workspace_cache = OrderedDict()
 _workspace_lock = Lock()
+
+
+@app.get("/api/corrections")
+def correction_list(user=Depends(staff), db=Depends(database)):
+    return correction_queue(db, user, snapshot)
+
+
+@app.post("/api/corrections")
+def correction_request(body: Correction, user=Depends(staff), db=Depends(database)):
+    return correction_queue(db, user, snapshot, body)
 
 
 @app.get("/api/workspace")
